@@ -12,6 +12,7 @@ vi.mock('../utils/chunker.js', () => ({
 
 vi.mock('../utils/similarity.js', () => ({
   cosineSimilarity: vi.fn(),
+  jaccardSimilarity: vi.fn(),
 }));
 
 vi.mock('../utils/fetcher.js', () => ({
@@ -26,12 +27,13 @@ vi.mock('../utils/cache.js', () => ({
 
 import { generateEmbedding } from '../utils/embeddings.js';
 import { chunkText } from '../utils/chunker.js';
-import { cosineSimilarity } from '../utils/similarity.js';
+import { cosineSimilarity, jaccardSimilarity } from '../utils/similarity.js';
 import { fetchAndExtract } from '../utils/fetcher.js';
 
 const mockChunkText = vi.mocked(chunkText);
 const mockGenerateEmbedding = vi.mocked(generateEmbedding);
 const mockCosineSimilarity = vi.mocked(cosineSimilarity);
+const mockJaccardSimilarity = vi.mocked(jaccardSimilarity);
 const mockFetchAndExtract = vi.mocked(fetchAndExtract);
 
 beforeEach(() => {
@@ -63,11 +65,20 @@ describe('checkPlagiarism', () => {
     expect(result).toEqual({ passed: true, overallScore: 5, threshold: 75, method: 'semantic-v2', chunks: [] });
   });
 
-  it('returns mock result when OPENAI_API_KEY is not set', async () => {
+  it('falls back to jaccard-v1 method when OPENAI_API_KEY is not set', async () => {
     vi.stubEnv('OPENAI_API_KEY', '');
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([{ url: 'https://example.com/source' }]);
+    mockFetchAndExtract.mockResolvedValue('Some extracted text from the source page.');
+    mockJaccardSimilarity.mockReturnValue(0.5);
 
-    const result = await checkPlagiarism('Some text to check.');
-    expect(result).toEqual({ passed: true, overallScore: 5, threshold: 75, method: 'semantic-v2', chunks: [] });
+    const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+
+    expect(result.method).toBe('jaccard-v1');
+    expect(result.chunks).toHaveLength(1);
+    expect(result.chunks[0].matches[0].matchType).toBe('jaccard');
+    expect(mockGenerateEmbedding).not.toHaveBeenCalled();
+    expect(mockCosineSimilarity).not.toHaveBeenCalled();
   });
 
   it('always includes method semantic-v2 in response', async () => {
@@ -293,6 +304,57 @@ describe('checkPlagiarism', () => {
     expect(result.threshold).toBe(90);
     expect(result.passed).toBe(true);
     expect(result.overallScore).toBe(85);
+  });
+
+  it('uses jaccard-v1 method in early returns when OPENAI_API_KEY is not set', async () => {
+    vi.stubEnv('OPENAI_API_KEY', '');
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([]);
+
+    const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+
+    expect(result.method).toBe('jaccard-v1');
+    expect(result.passed).toBe(true);
+    expect(result.overallScore).toBe(0);
+  });
+
+  it('logs warning when OPENAI_API_KEY is not set', async () => {
+    vi.stubEnv('OPENAI_API_KEY', '');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([]);
+
+    await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+
+    expect(warnSpy).toHaveBeenCalledWith('OPENAI_API_KEY not set, falling back to Jaccard similarity method');
+    warnSpy.mockRestore();
+  });
+
+  it('detects high jaccard similarity when OPENAI_API_KEY is missing', async () => {
+    vi.stubEnv('OPENAI_API_KEY', '');
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([{ url: 'https://example.com/source' }]);
+    mockFetchAndExtract.mockResolvedValue('Some extracted text from the source page.');
+    mockJaccardSimilarity.mockReturnValue(0.85);
+
+    const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+
+    expect(result.passed).toBe(false);
+    expect(result.overallScore).toBe(85);
+    expect(result.method).toBe('jaccard-v1');
+    expect(result.chunks[0].matches[0].matchType).toBe('jaccard');
+  });
+
+  it('does not call generateEmbedding in jaccard mode', async () => {
+    vi.stubEnv('OPENAI_API_KEY', '');
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([{ url: 'https://example.com/source' }]);
+    mockFetchAndExtract.mockResolvedValue('Some extracted text.');
+    mockJaccardSimilarity.mockReturnValue(0.4);
+
+    await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+
+    expect(mockGenerateEmbedding).not.toHaveBeenCalled();
   });
 
   it('collects unique URLs across multiple phrase searches', async () => {

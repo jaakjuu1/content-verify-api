@@ -28,3 +28,25 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
+
+/**
+ * Calculates Jaccard similarity between two texts using word-level tokens.
+ * Returns a value between 0 and 1.
+ */
+export function jaccardSimilarity(a: string, b: string): number {
+  const tokenize = (text: string): Set<string> =>
+    new Set(text.toLowerCase().split(/\s+/).filter(w => w.length > 0));
+
+  const setA = tokenize(a);
+  const setB = tokenize(b);
+
+  if (setA.size === 0 && setB.size === 0) return 0;
+
+  let intersection = 0;
+  for (const word of setA) {
+    if (setB.has(word)) intersection++;
+  }
+
+  const union = setA.size + setB.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}

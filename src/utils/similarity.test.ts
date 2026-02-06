@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cosineSimilarity } from './similarity.js';
+import { cosineSimilarity, jaccardSimilarity } from './similarity.js';
 
 describe('cosineSimilarity', () => {
   it('returns 1 for identical vectors', () => {
@@ -46,5 +46,44 @@ describe('cosineSimilarity', () => {
     const result = cosineSimilarity(a, b);
     expect(result).toBeGreaterThanOrEqual(0);
     expect(result).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('jaccardSimilarity', () => {
+  it('returns 1 for identical texts', () => {
+    expect(jaccardSimilarity('hello world', 'hello world')).toBe(1);
+  });
+
+  it('returns 0 for completely different texts', () => {
+    expect(jaccardSimilarity('hello world', 'foo bar')).toBe(0);
+  });
+
+  it('returns value between 0 and 1 for partially overlapping texts', () => {
+    const result = jaccardSimilarity('the cat sat on the mat', 'the dog sat on the rug');
+    expect(result).toBeGreaterThan(0);
+    expect(result).toBeLessThan(1);
+  });
+
+  it('is case insensitive', () => {
+    expect(jaccardSimilarity('Hello World', 'hello world')).toBe(1);
+  });
+
+  it('returns 0 for two empty strings', () => {
+    expect(jaccardSimilarity('', '')).toBe(0);
+  });
+
+  it('returns 0 when one string is empty', () => {
+    expect(jaccardSimilarity('hello', '')).toBe(0);
+  });
+
+  it('handles whitespace-only strings', () => {
+    expect(jaccardSimilarity('   ', '   ')).toBe(0);
+  });
+
+  it('correctly calculates jaccard index', () => {
+    // "a b c" has {a, b, c}, "b c d" has {b, c, d}
+    // intersection = {b, c} = 2, union = {a, b, c, d} = 4
+    // jaccard = 2/4 = 0.5
+    expect(jaccardSimilarity('a b c', 'b c d')).toBe(0.5);
   });
 });
