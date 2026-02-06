@@ -1,0 +1,34 @@
+{
+  "name": "content-verify-api",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "x402",
+    "content-verification",
+    "ai-detection",
+    "plagiarism"
+  ],
+  "author": "JJ",
+  "license": "MIT",
+  "description": "X402-powered content verification API for AI agents",
+  "dependencies": {
+    "@coinbase/x402": "^2.1.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.2.1",
+    "express": "^5.2.1",
+    "openai": "^6.18.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "viem": "^2.45.1"
+  },
+  "devDependencies": {
+    "vitest": "^4.0.18"
+  }
+}
