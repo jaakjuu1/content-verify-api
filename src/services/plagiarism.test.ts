@@ -30,12 +30,14 @@ const mockFetchAndExtract = vi.mocked(fetchAndExtract);
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.clearAllMocks();
   vi.stubEnv('BRAVE_API_KEY', 'test-brave-key');
   vi.stubEnv('OPENAI_API_KEY', 'test-openai-key');
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 function mockBraveSearch(results: { url: string }[]) {
@@ -52,14 +54,22 @@ describe('checkPlagiarism', () => {
     vi.stubEnv('BRAVE_API_KEY', '');
 
     const result = await checkPlagiarism('Some text to check.');
-    expect(result).toEqual({ passed: true, score: 5, matches: [] });
+    expect(result).toEqual({ passed: true, overallScore: 5, method: 'semantic-v2', chunks: [] });
   });
 
   it('returns mock result when OPENAI_API_KEY is not set', async () => {
     vi.stubEnv('OPENAI_API_KEY', '');
 
     const result = await checkPlagiarism('Some text to check.');
-    expect(result).toEqual({ passed: true, score: 5, matches: [] });
+    expect(result).toEqual({ passed: true, overallScore: 5, method: 'semantic-v2', chunks: [] });
+  });
+
+  it('always includes method semantic-v2 in response', async () => {
+    mockChunkText.mockReturnValue(['This is a sufficiently long sentence for extraction.']);
+    mockBraveSearch([]);
+
+    const result = await checkPlagiarism('This is a sufficiently long sentence for extraction.');
+    expect(result.method).toBe('semantic-v2');
   });
 
   it('chunks input text and extracts phrases', async () => {
@@ -71,26 +81,34 @@ describe('checkPlagiarism', () => {
     expect(mockChunkText).toHaveBeenCalledWith('This is a sufficiently long sentence for extraction.', 500);
   });
 
-  it('returns passing result when no search results found', async () => {
+  it('returns passing result with chunk info when no search results found', async () => {
     mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
     mockBraveSearch([]);
 
     const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
 
-    expect(result).toEqual({ passed: true, score: 0, matches: [] });
+    expect(result.passed).toBe(true);
+    expect(result.overallScore).toBe(0);
+    expect(result.method).toBe('semantic-v2');
+    expect(result.chunks).toHaveLength(1);
+    expect(result.chunks[0].highestSimilarity).toBe(0);
+    expect(result.chunks[0].matches).toHaveLength(0);
   });
 
-  it('returns passing result when all fetched sources are empty', async () => {
+  it('returns passing result with chunk info when all fetched sources are empty', async () => {
     mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
     mockBraveSearch([{ url: 'https://example.com/page1' }]);
     mockFetchAndExtract.mockResolvedValue('');
 
     const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
 
-    expect(result).toEqual({ passed: true, score: 0, matches: [] });
+    expect(result.passed).toBe(true);
+    expect(result.overallScore).toBe(0);
+    expect(result.chunks).toHaveLength(1);
+    expect(result.chunks[0].matches).toHaveLength(0);
   });
 
-  it('detects high similarity matches', async () => {
+  it('detects high similarity matches with new response format', async () => {
     mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
     mockBraveSearch([{ url: 'https://example.com/source' }]);
     mockFetchAndExtract.mockResolvedValue('Some extracted text from the source page.');
@@ -100,10 +118,18 @@ describe('checkPlagiarism', () => {
     const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
 
     expect(result.passed).toBe(false);
-    expect(result.score).toBe(85);
-    expect(result.matches).toHaveLength(1);
-    expect(result.matches[0].sourceUrl).toBe('https://example.com/source');
-    expect(result.matches[0].similarity).toBe(85);
+    expect(result.overallScore).toBe(85);
+    expect(result.method).toBe('semantic-v2');
+    expect(result.chunks).toHaveLength(1);
+    expect(result.chunks[0].highestSimilarity).toBe(85);
+    expect(result.chunks[0].text.length).toBeLessThanOrEqual(100);
+    expect(result.chunks[0].matches).toHaveLength(1);
+    expect(result.chunks[0].matches[0]).toEqual({
+      sourceUrl: 'https://example.com/source',
+      sourceText: 'Some extracted text from the source page.',
+      similarity: 85,
+      matchType: 'semantic',
+    });
   });
 
   it('passes when similarity is below threshold', async () => {
@@ -116,8 +142,9 @@ describe('checkPlagiarism', () => {
     const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
 
     expect(result.passed).toBe(true);
-    expect(result.score).toBe(35);
-    expect(result.matches).toHaveLength(1);
+    expect(result.overallScore).toBe(35);
+    expect(result.chunks[0].matches).toHaveLength(1);
+    expect(result.chunks[0].matches[0].matchType).toBe('semantic');
   });
 
   it('filters out matches with similarity below 30%', async () => {
@@ -130,11 +157,12 @@ describe('checkPlagiarism', () => {
     const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
 
     expect(result.passed).toBe(true);
-    expect(result.score).toBe(0);
-    expect(result.matches).toHaveLength(0);
+    expect(result.overallScore).toBe(0);
+    expect(result.chunks[0].matches).toHaveLength(0);
+    expect(result.chunks[0].highestSimilarity).toBe(0);
   });
 
-  it('deduplicates matches by URL keeping highest similarity', async () => {
+  it('tracks per-chunk highest similarity across multiple sources', async () => {
     mockChunkText.mockReturnValue([
       'First chunk is a sentence that is long enough to be extracted as a phrase.',
       'Second chunk is also a sentence that is long enough to be extracted as well.',
@@ -147,24 +175,52 @@ describe('checkPlagiarism', () => {
 
     const result = await checkPlagiarism('Test content.');
 
-    expect(result.matches).toHaveLength(1);
-    expect(result.matches[0].similarity).toBe(80);
-    expect(result.score).toBe(80);
+    expect(result.chunks).toHaveLength(2);
+    expect(result.chunks[0].highestSimilarity).toBe(60);
+    expect(result.chunks[1].highestSimilarity).toBe(80);
+    expect(result.overallScore).toBe(80);
   });
 
-  it('limits matches to 10 results', async () => {
-    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
-
-    // Create 15 unique URLs
-    const urls = Array.from({ length: 15 }, (_, i) => ({ url: `https://example.com/page${i}` }));
-    mockBraveSearch(urls);
-    mockFetchAndExtract.mockResolvedValue('Content from source.');
+  it('truncates chunk text preview to 100 chars', async () => {
+    const longChunk = 'A'.repeat(200) + ' is long enough to be a key phrase for testing.';
+    mockChunkText.mockReturnValue([longChunk]);
+    mockBraveSearch([{ url: 'https://example.com/source' }]);
+    mockFetchAndExtract.mockResolvedValue('Source content.');
     mockGenerateEmbedding.mockResolvedValue([0.1, 0.2, 0.3]);
-    mockCosineSimilarity.mockReturnValue(0.6);
+    mockCosineSimilarity.mockReturnValue(0.5);
 
-    const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+    const result = await checkPlagiarism('Test content.');
 
-    expect(result.matches.length).toBeLessThanOrEqual(10);
+    expect(result.chunks[0].text.length).toBe(100);
+  });
+
+  it('truncates sourceText to 100 chars in matches', async () => {
+    const longSourceText = 'B'.repeat(300);
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([{ url: 'https://example.com/source' }]);
+    mockFetchAndExtract.mockResolvedValue(longSourceText);
+    mockGenerateEmbedding.mockResolvedValue([0.1, 0.2, 0.3]);
+    mockCosineSimilarity.mockReturnValue(0.7);
+
+    const result = await checkPlagiarism('Test content.');
+
+    expect(result.chunks[0].matches[0].sourceText.length).toBe(100);
+  });
+
+  it('sorts matches within each chunk by similarity descending', async () => {
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([
+      { url: 'https://example.com/low' },
+      { url: 'https://example.com/high' },
+    ]);
+    mockFetchAndExtract.mockResolvedValue('Content.');
+    mockGenerateEmbedding.mockResolvedValue([0.1, 0.2, 0.3]);
+    mockCosineSimilarity.mockReturnValueOnce(0.4).mockReturnValueOnce(0.9);
+
+    const result = await checkPlagiarism('Test content.');
+
+    expect(result.chunks[0].matches[0].similarity).toBe(90);
+    expect(result.chunks[0].matches[1].similarity).toBe(40);
   });
 
   it('truncates source text to 2000 chars before embedding', async () => {
@@ -190,7 +246,9 @@ describe('checkPlagiarism', () => {
 
     const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
 
-    expect(result).toEqual({ passed: true, score: 0, matches: [] });
+    expect(result.passed).toBe(true);
+    expect(result.overallScore).toBe(0);
+    expect(result.method).toBe('semantic-v2');
   });
 
   it('collects unique URLs across multiple phrase searches', async () => {

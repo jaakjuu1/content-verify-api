@@ -8,16 +8,24 @@ import { chunkText } from '../utils/chunker.js';
 import { cosineSimilarity } from '../utils/similarity.js';
 import { fetchAndExtract } from '../utils/fetcher.js';
 
-interface PlagiarismMatch {
+interface PlagiarismMatchDetail {
   sourceUrl: string;
-  matchedText: string;
+  sourceText: string;
   similarity: number;
+  matchType: 'semantic';
+}
+
+interface PlagiarismChunk {
+  text: string;
+  highestSimilarity: number;
+  matches: PlagiarismMatchDetail[];
 }
 
 interface PlagiarismResult {
   passed: boolean;
-  score: number;
-  matches: PlagiarismMatch[];
+  overallScore: number;
+  method: 'semantic-v2';
+  chunks: PlagiarismChunk[];
 }
 
 // Extract 3-5 key phrases from a text chunk
@@ -51,7 +59,7 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
 
   if (!BRAVE_API_KEY || !OPENAI_API_KEY) {
     console.warn('BRAVE_API_KEY or OPENAI_API_KEY not set, returning mock plagiarism result');
-    return { passed: true, score: 5, matches: [] };
+    return { passed: true, overallScore: 5, method: 'semantic-v2', chunks: [] };
   }
 
   // 1. Chunk the input text
@@ -75,7 +83,16 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
   }
 
   if (urlSet.size === 0) {
-    return { passed: true, score: 0, matches: [] };
+    return {
+      passed: true,
+      overallScore: 0,
+      method: 'semantic-v2',
+      chunks: chunks.map(chunk => ({
+        text: chunk.slice(0, 100),
+        highestSimilarity: 0,
+        matches: [],
+      })),
+    };
   }
 
   // 4. Fetch and extract text from each source URL
@@ -91,7 +108,16 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
   }
 
   if (sources.length === 0) {
-    return { passed: true, score: 0, matches: [] };
+    return {
+      passed: true,
+      overallScore: 0,
+      method: 'semantic-v2',
+      chunks: chunks.map(chunk => ({
+        text: chunk.slice(0, 100),
+        highestSimilarity: 0,
+        matches: [],
+      })),
+    };
   }
 
   // 5. Generate embeddings for input chunks and source texts
@@ -105,9 +131,11 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
   );
 
   // 6. Compare each chunk against each source with cosine similarity
-  const matches: PlagiarismMatch[] = [];
+  const resultChunks: PlagiarismChunk[] = [];
 
   for (let ci = 0; ci < chunks.length; ci++) {
+    const matches: PlagiarismMatchDetail[] = [];
+
     for (let si = 0; si < sources.length; si++) {
       const sim = cosineSimilarity(chunkEmbeddings[ci], sourceEmbeddings[si]);
       const percentage = Math.round(sim * 100);
@@ -115,33 +143,33 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
       if (percentage > 30) {
         matches.push({
           sourceUrl: sources[si].url,
-          matchedText: chunks[ci].slice(0, 50) + '...',
+          sourceText: sources[si].text.slice(0, 100),
           similarity: percentage,
+          matchType: 'semantic',
         });
       }
     }
+
+    // Sort matches by similarity descending
+    matches.sort((a, b) => b.similarity - a.similarity);
+
+    resultChunks.push({
+      text: chunks[ci].slice(0, 100),
+      highestSimilarity: matches.length > 0 ? matches[0].similarity : 0,
+      matches,
+    });
   }
 
-  // 7. Aggregate: sort by similarity descending, deduplicate by URL keeping highest
-  const bestByUrl = new Map<string, PlagiarismMatch>();
-  for (const match of matches) {
-    const existing = bestByUrl.get(match.sourceUrl);
-    if (!existing || match.similarity > existing.similarity) {
-      bestByUrl.set(match.sourceUrl, match);
-    }
-  }
-
-  const dedupedMatches = [...bestByUrl.values()]
-    .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, 10);
-
-  const maxSimilarity = dedupedMatches.length > 0
-    ? dedupedMatches[0].similarity
-    : 0;
+  // 7. Overall score is the highest similarity across all chunks
+  const overallScore = resultChunks.reduce(
+    (max, chunk) => Math.max(max, chunk.highestSimilarity),
+    0,
+  );
 
   return {
-    passed: maxSimilarity < 50,
-    score: maxSimilarity,
-    matches: dedupedMatches,
+    passed: overallScore < 50,
+    overallScore,
+    method: 'semantic-v2',
+    chunks: resultChunks,
   };
 }
