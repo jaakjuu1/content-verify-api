@@ -7,6 +7,16 @@ import { generateEmbedding } from '../utils/embeddings.js';
 import { chunkText } from '../utils/chunker.js';
 import { cosineSimilarity } from '../utils/similarity.js';
 import { fetchAndExtract } from '../utils/fetcher.js';
+import { getCachedEmbedding, setCachedEmbedding, contentHash } from '../utils/cache.js';
+
+async function cachedEmbedding(key: string, text: string): Promise<number[]> {
+  const cached = getCachedEmbedding(key);
+  if (cached) return cached;
+
+  const embedding = await generateEmbedding(text);
+  setCachedEmbedding(key, embedding);
+  return embedding;
+}
 
 interface PlagiarismMatchDetail {
   sourceUrl: string;
@@ -124,14 +134,14 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
     };
   }
 
-  // 5. Generate embeddings for input chunks and source texts
+  // 5. Generate embeddings for input chunks and source texts (with caching)
   const chunkEmbeddings = await Promise.all(
-    chunks.map(chunk => generateEmbedding(chunk))
+    chunks.map(chunk => cachedEmbedding(contentHash(chunk), chunk))
   );
 
   // Truncate source texts to avoid overly long embedding inputs
   const sourceEmbeddings = await Promise.all(
-    sources.map(s => generateEmbedding(s.text.slice(0, 2000)))
+    sources.map(s => cachedEmbedding(s.url, s.text.slice(0, 2000)))
   );
 
   // 6. Compare each chunk against each source with cosine similarity

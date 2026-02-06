@@ -18,6 +18,12 @@ vi.mock('../utils/fetcher.js', () => ({
   fetchAndExtract: vi.fn(),
 }));
 
+vi.mock('../utils/cache.js', () => ({
+  getCachedEmbedding: vi.fn().mockReturnValue(null),
+  setCachedEmbedding: vi.fn(),
+  contentHash: vi.fn((text: string) => text),
+}));
+
 import { generateEmbedding } from '../utils/embeddings.js';
 import { chunkText } from '../utils/chunker.js';
 import { cosineSimilarity } from '../utils/similarity.js';
