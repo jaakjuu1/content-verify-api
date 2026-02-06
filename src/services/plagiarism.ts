@@ -47,21 +47,31 @@ function extractKeyPhrases(chunk: string): string[] {
 
 // Search Brave for a phrase and return top result URLs
 async function searchBrave(phrase: string, apiKey: string): Promise<string[]> {
-  const response = await fetch(
-    `https://api.search.brave.com/res/v1/web/search?q="${encodeURIComponent(phrase)}"`,
-    {
-      headers: {
-        'X-Subscription-Token': apiKey,
-        'Accept': 'application/json',
-      },
-    }
-  );
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
 
-  if (!response.ok) return [];
+    const response = await fetch(
+      `https://api.search.brave.com/res/v1/web/search?q="${encodeURIComponent(phrase)}"`,
+      {
+        headers: {
+          'X-Subscription-Token': apiKey,
+          'Accept': 'application/json',
+        },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeout);
 
-  const data = await response.json();
-  const results = data.web?.results || [];
-  return results.slice(0, 3).map((r: { url: string }) => r.url);
+    if (!response.ok) return [];
+
+    const data = await response.json();
+    const results = data.web?.results || [];
+    return results.slice(0, 3).map((r: { url: string }) => r.url);
+  } catch (error) {
+    console.error('Brave search error:', error instanceof Error ? error.message : error);
+    return [];
+  }
 }
 
 export async function checkPlagiarism(content: string): Promise<PlagiarismResult> {
@@ -115,15 +125,16 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
     };
   }
 
-  // 4. Fetch and extract text from each source URL
+  // 4. Fetch and extract text from each source URL (skip timed-out sources)
   const sourceUrls = [...urlSet];
-  const sourceTexts = await Promise.all(sourceUrls.map(url => fetchAndExtract(url)));
+  const sourceTextResults = await Promise.allSettled(sourceUrls.map(url => fetchAndExtract(url)));
 
-  // Filter out empty results and pair with URLs
+  // Filter out failed/empty results and pair with URLs
   const sources: { url: string; text: string }[] = [];
   for (let i = 0; i < sourceUrls.length; i++) {
-    if (sourceTexts[i].length > 0) {
-      sources.push({ url: sourceUrls[i], text: sourceTexts[i] });
+    const result = sourceTextResults[i];
+    if (result.status === 'fulfilled' && result.value.length > 0) {
+      sources.push({ url: sourceUrls[i], text: result.value });
     }
   }
 
@@ -142,69 +153,51 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
   }
 
   // 5. Compare each chunk against each source
-  const resultChunks: PlagiarismChunk[] = [];
+  let resultChunks: PlagiarismChunk[] = [];
+  let actualMethod: 'semantic-v2' | 'jaccard-v1' = method;
 
   if (useJaccard) {
-    // Jaccard fallback: compare text directly using word overlap
-    for (const chunk of chunks) {
-      const matches: PlagiarismMatchDetail[] = [];
-
-      for (const source of sources) {
-        const sim = jaccardSimilarity(chunk, source.text.slice(0, 2000));
-        const percentage = Math.round(sim * 100);
-
-        if (percentage > 30) {
-          matches.push({
-            sourceUrl: source.url,
-            sourceText: source.text.slice(0, 100),
-            similarity: percentage,
-            matchType: 'jaccard',
-          });
-        }
-      }
-
-      matches.sort((a, b) => b.similarity - a.similarity);
-
-      resultChunks.push({
-        text: chunk.slice(0, 100),
-        highestSimilarity: matches.length > 0 ? matches[0].similarity : 0,
-        matches,
-      });
-    }
+    resultChunks = compareWithJaccard(chunks, sources);
   } else {
-    // Semantic mode: generate embeddings and compare with cosine similarity
-    const chunkEmbeddings = await Promise.all(
-      chunks.map(chunk => cachedEmbedding(contentHash(chunk), chunk))
-    );
+    // Semantic mode: try embeddings, fall back to Jaccard on OpenAI failure
+    try {
+      const chunkEmbeddings = await Promise.all(
+        chunks.map(chunk => cachedEmbedding(contentHash(chunk), chunk))
+      );
 
-    const sourceEmbeddings = await Promise.all(
-      sources.map(s => cachedEmbedding(s.url, s.text.slice(0, 2000)))
-    );
+      const sourceEmbeddings = await Promise.all(
+        sources.map(s => cachedEmbedding(s.url, s.text.slice(0, 2000)))
+      );
 
-    for (let ci = 0; ci < chunks.length; ci++) {
-      const matches: PlagiarismMatchDetail[] = [];
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const matches: PlagiarismMatchDetail[] = [];
 
-      for (let si = 0; si < sources.length; si++) {
-        const sim = cosineSimilarity(chunkEmbeddings[ci], sourceEmbeddings[si]);
-        const percentage = Math.round(sim * 100);
+        for (let si = 0; si < sources.length; si++) {
+          const sim = cosineSimilarity(chunkEmbeddings[ci], sourceEmbeddings[si]);
+          const percentage = Math.round(sim * 100);
 
-        if (percentage > 30) {
-          matches.push({
-            sourceUrl: sources[si].url,
-            sourceText: sources[si].text.slice(0, 100),
-            similarity: percentage,
-            matchType: 'semantic',
-          });
+          if (percentage > 30) {
+            matches.push({
+              sourceUrl: sources[si].url,
+              sourceText: sources[si].text.slice(0, 100),
+              similarity: percentage,
+              matchType: 'semantic',
+            });
+          }
         }
+
+        matches.sort((a, b) => b.similarity - a.similarity);
+
+        resultChunks.push({
+          text: chunks[ci].slice(0, 100),
+          highestSimilarity: matches.length > 0 ? matches[0].similarity : 0,
+          matches,
+        });
       }
-
-      matches.sort((a, b) => b.similarity - a.similarity);
-
-      resultChunks.push({
-        text: chunks[ci].slice(0, 100),
-        highestSimilarity: matches.length > 0 ? matches[0].similarity : 0,
-        matches,
-      });
+    } catch (error) {
+      console.error('OpenAI embedding failed, falling back to Jaccard:', error instanceof Error ? error.message : error);
+      actualMethod = 'jaccard-v1';
+      resultChunks = compareWithJaccard(chunks, sources);
     }
   }
 
@@ -218,7 +211,39 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
     passed: overallScore < threshold,
     overallScore,
     threshold,
-    method,
+    method: actualMethod,
     chunks: resultChunks,
   };
+}
+
+function compareWithJaccard(chunks: string[], sources: { url: string; text: string }[]): PlagiarismChunk[] {
+  const resultChunks: PlagiarismChunk[] = [];
+
+  for (const chunk of chunks) {
+    const matches: PlagiarismMatchDetail[] = [];
+
+    for (const source of sources) {
+      const sim = jaccardSimilarity(chunk, source.text.slice(0, 2000));
+      const percentage = Math.round(sim * 100);
+
+      if (percentage > 30) {
+        matches.push({
+          sourceUrl: source.url,
+          sourceText: source.text.slice(0, 100),
+          similarity: percentage,
+          matchType: 'jaccard',
+        });
+      }
+    }
+
+    matches.sort((a, b) => b.similarity - a.similarity);
+
+    resultChunks.push({
+      text: chunk.slice(0, 100),
+      highestSimilarity: matches.length > 0 ? matches[0].similarity : 0,
+      matches,
+    });
+  }
+
+  return resultChunks;
 }
