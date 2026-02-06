@@ -54,14 +54,14 @@ describe('checkPlagiarism', () => {
     vi.stubEnv('BRAVE_API_KEY', '');
 
     const result = await checkPlagiarism('Some text to check.');
-    expect(result).toEqual({ passed: true, overallScore: 5, method: 'semantic-v2', chunks: [] });
+    expect(result).toEqual({ passed: true, overallScore: 5, threshold: 75, method: 'semantic-v2', chunks: [] });
   });
 
   it('returns mock result when OPENAI_API_KEY is not set', async () => {
     vi.stubEnv('OPENAI_API_KEY', '');
 
     const result = await checkPlagiarism('Some text to check.');
-    expect(result).toEqual({ passed: true, overallScore: 5, method: 'semantic-v2', chunks: [] });
+    expect(result).toEqual({ passed: true, overallScore: 5, threshold: 75, method: 'semantic-v2', chunks: [] });
   });
 
   it('always includes method semantic-v2 in response', async () => {
@@ -249,6 +249,44 @@ describe('checkPlagiarism', () => {
     expect(result.passed).toBe(true);
     expect(result.overallScore).toBe(0);
     expect(result.method).toBe('semantic-v2');
+  });
+
+  it('includes threshold in response with default value 75', async () => {
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([]);
+
+    const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+    expect(result.threshold).toBe(75);
+  });
+
+  it('uses custom PLAGIARISM_THRESHOLD from env', async () => {
+    vi.stubEnv('PLAGIARISM_THRESHOLD', '0.6');
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([{ url: 'https://example.com/source' }]);
+    mockFetchAndExtract.mockResolvedValue('Some extracted text from the source page.');
+    mockGenerateEmbedding.mockResolvedValue([0.1, 0.2, 0.3]);
+    mockCosineSimilarity.mockReturnValue(0.65);
+
+    const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+
+    expect(result.threshold).toBe(60);
+    expect(result.passed).toBe(false);
+    expect(result.overallScore).toBe(65);
+  });
+
+  it('passes when score is below custom threshold', async () => {
+    vi.stubEnv('PLAGIARISM_THRESHOLD', '0.9');
+    mockChunkText.mockReturnValue(['This is a sentence that is long enough to be a key phrase for testing.']);
+    mockBraveSearch([{ url: 'https://example.com/source' }]);
+    mockFetchAndExtract.mockResolvedValue('Some extracted text from the source page.');
+    mockGenerateEmbedding.mockResolvedValue([0.1, 0.2, 0.3]);
+    mockCosineSimilarity.mockReturnValue(0.85);
+
+    const result = await checkPlagiarism('This is a sentence that is long enough to be a key phrase for testing.');
+
+    expect(result.threshold).toBe(90);
+    expect(result.passed).toBe(true);
+    expect(result.overallScore).toBe(85);
   });
 
   it('collects unique URLs across multiple phrase searches', async () => {

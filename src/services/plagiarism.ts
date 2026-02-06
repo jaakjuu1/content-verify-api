@@ -24,6 +24,7 @@ interface PlagiarismChunk {
 interface PlagiarismResult {
   passed: boolean;
   overallScore: number;
+  threshold: number;
   method: 'semantic-v2';
   chunks: PlagiarismChunk[];
 }
@@ -56,10 +57,11 @@ async function searchBrave(phrase: string, apiKey: string): Promise<string[]> {
 export async function checkPlagiarism(content: string): Promise<PlagiarismResult> {
   const BRAVE_API_KEY = process.env.BRAVE_API_KEY;
   const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+  const threshold = Math.round((parseFloat(process.env.PLAGIARISM_THRESHOLD || '0.75')) * 100);
 
   if (!BRAVE_API_KEY || !OPENAI_API_KEY) {
     console.warn('BRAVE_API_KEY or OPENAI_API_KEY not set, returning mock plagiarism result');
-    return { passed: true, overallScore: 5, method: 'semantic-v2', chunks: [] };
+    return { passed: true, overallScore: 5, threshold, method: 'semantic-v2', chunks: [] };
   }
 
   // 1. Chunk the input text
@@ -86,6 +88,7 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
     return {
       passed: true,
       overallScore: 0,
+      threshold,
       method: 'semantic-v2',
       chunks: chunks.map(chunk => ({
         text: chunk.slice(0, 100),
@@ -111,6 +114,7 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
     return {
       passed: true,
       overallScore: 0,
+      threshold,
       method: 'semantic-v2',
       chunks: chunks.map(chunk => ({
         text: chunk.slice(0, 100),
@@ -167,8 +171,9 @@ export async function checkPlagiarism(content: string): Promise<PlagiarismResult
   );
 
   return {
-    passed: overallScore < 50,
+    passed: overallScore < threshold,
     overallScore,
+    threshold,
     method: 'semantic-v2',
     chunks: resultChunks,
   };
