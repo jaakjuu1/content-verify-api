@@ -35,10 +35,14 @@ npm run dev
 | `OPENAI_API_KEY` | OpenAI API key for semantic embeddings | No** |
 | `ANTHROPIC_API_KEY` | Claude API key | No* |
 | `PLAGIARISM_THRESHOLD` | Similarity threshold 0-1 (default: 0.75) | No |
+| `AI_DETECTION_THRESHOLD` | AI score threshold 0-100 (default: 50) | No |
+| `GPTZERO_API_KEY` | GPTZero API key for enhanced AI detection | No*** |
 
 *Required for full functionality. Without these, mock results are returned.
 
 **Required for v2 semantic plagiarism detection. Without it, the service falls back to basic Jaccard word-overlap similarity (v1).
+
+***Optional. When set, GPTZero is added as an additional signal in AI detection, improving accuracy. Without it, the 6 local signals are used.
 
 ## API Endpoints
 
@@ -93,7 +97,23 @@ Response:
 
 ### POST /verify/ai-detection (0.02 USDC)
 
-Check if content appears AI-generated.
+Check if content appears AI-generated using multi-signal analysis (v2).
+
+**Method: `multi-signal-v2`** combines 6 local statistical signals and an optional external API signal. Each signal produces a 0-100 score (0 = human-like, 100 = AI-like). Scores are aggregated using weighted averaging, with weights redistributed when signals are absent.
+
+**Signals:**
+
+| Signal | Weight | What it measures |
+|--------|--------|------------------|
+| `sentenceVariance` | 0.20 | Sentence length uniformity. AI text has very uniform lengths (low stdDev). |
+| `burstiness` | 0.20 | Complexity variation across sliding windows. AI text has uniform complexity. |
+| `vocabularyDiversity` | 0.15 | Type-token ratio and hapax legomena. AI text reuses words more. |
+| `repetition` | 0.15 | Repeated n-grams (2-4 words). AI text repeats phrases. |
+| `transitions` | 0.10 | Overuse of transition words (however, therefore, furthermore, etc.). |
+| `perplexityProxy` | 0.10 | Bigram rarity as a proxy for perplexity. AI text uses predictable word pairs. |
+| `gptzero` | 0.10 | GPTZero API `completely_generated_prob`. Only active when `GPTZERO_API_KEY` is set. |
+
+Content passes when `overallScore < AI_DETECTION_THRESHOLD` (default: 50). Confidence level reflects how many signals contributed: `high` (5+), `medium` (3-4), `low` (1-2). If a signal fails at runtime, it is excluded from aggregation and listed in `failedSignals`.
 
 ```bash
 curl -X POST http://localhost:3000/verify/ai-detection \
@@ -106,13 +126,18 @@ Response:
 ```json
 {
   "passed": true,
-  "aiProbability": 35,
-  "humanProbability": 65,
-  "details": {
-    "sentenceVariance": 42,
-    "vocabularyDiversity": 68,
-    "repetitionScore": 80,
-    "formality": 30
+  "overallScore": 35,
+  "threshold": 50,
+  "confidence": "high",
+  "method": "multi-signal-v2",
+  "signals": {
+    "sentenceVariance": { "score": 30, "stdDev": 7.12, "details": "..." },
+    "vocabularyDiversity": { "score": 25, "typeTokenRatio": 0.62, "hapaxRatio": 0.48, "details": "..." },
+    "burstiness": { "score": 40, "variance": 28.5, "details": "..." },
+    "repetition": { "score": 20, "repeatedPhrases": [], "repetitionRate": 0.08, "details": "..." },
+    "transitions": { "score": 15, "transitionCount": 3, "transitionRate": 0.012, "details": "..." },
+    "perplexityProxy": { "score": 45, "avgBigramRarity": 0.72, "details": "..." },
+    "gptzero": { "available": true, "score": 30, "details": "..." }
   }
 }
 ```

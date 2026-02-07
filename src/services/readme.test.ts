@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { checkPlagiarism } from './plagiarism.js';
+import { detectAI } from './ai-detection.js';
 
 // Mock all utility modules
 vi.mock('../utils/embeddings.js', () => ({
@@ -25,6 +26,10 @@ vi.mock('../utils/cache.js', () => ({
   getCachedEmbedding: vi.fn().mockReturnValue(null),
   setCachedEmbedding: vi.fn(),
   contentHash: vi.fn((text: string) => text),
+}));
+
+vi.mock('../utils/ai-signals/gptzero.js', () => ({
+  checkGPTZero: vi.fn().mockResolvedValue({ available: false }),
 }));
 
 import { chunkText } from '../utils/chunker.js';
@@ -163,6 +168,118 @@ describe('README documentation accuracy', () => {
 
     it('mentions embedding cache TTL', () => {
       expect(readme).toContain('1-hour TTL');
+    });
+  });
+
+  describe('AI detection README content checks', () => {
+    it('documents multi-signal-v2 as the method', () => {
+      expect(readme).toContain('multi-signal-v2');
+    });
+
+    it('documents all 7 signal names in the signals table', () => {
+      expect(readme).toContain('sentenceVariance');
+      expect(readme).toContain('burstiness');
+      expect(readme).toContain('vocabularyDiversity');
+      expect(readme).toContain('repetition');
+      expect(readme).toContain('transitions');
+      expect(readme).toContain('perplexityProxy');
+      expect(readme).toContain('gptzero');
+    });
+
+    it('documents signal weights matching the aggregator defaults', () => {
+      expect(readme).toContain('0.20');
+      expect(readme).toContain('0.15');
+      expect(readme).toContain('0.10');
+    });
+
+    it('documents GPTZERO_API_KEY in environment variables table', () => {
+      expect(readme).toContain('GPTZERO_API_KEY');
+    });
+
+    it('documents AI_DETECTION_THRESHOLD in environment variables table', () => {
+      expect(readme).toContain('AI_DETECTION_THRESHOLD');
+    });
+
+    it('documents default threshold of 50 for AI detection', () => {
+      expect(readme).toContain('default: 50');
+    });
+
+    it('documents confidence levels', () => {
+      expect(readme).toContain('"confidence"');
+    });
+
+    it('documents the AI detection v2 response fields in the example', () => {
+      expect(readme).toContain('"overallScore"');
+      expect(readme).toContain('"threshold"');
+      expect(readme).toContain('"method"');
+      expect(readme).toContain('"signals"');
+      expect(readme).toContain('"confidence"');
+    });
+
+    it('documents failedSignals behavior', () => {
+      expect(readme).toContain('failedSignals');
+    });
+  });
+
+  describe('AI detection response format matches actual output', () => {
+    it('actual detectAI output has all fields documented in README', async () => {
+      const text = 'The quick brown fox jumps over the lazy dog. This sentence is different in length and structure. Short one. Here is another sentence that varies quite a bit from the others. Variety is key. Some sentences are long and winding while others are terse. Writing naturally involves switching things up.';
+      const result = await detectAI(text);
+
+      // Verify every top-level field from the README response example
+      expect(result).toHaveProperty('passed');
+      expect(result).toHaveProperty('overallScore');
+      expect(result).toHaveProperty('threshold');
+      expect(result).toHaveProperty('confidence');
+      expect(result).toHaveProperty('method');
+      expect(result).toHaveProperty('signals');
+
+      expect(result.method).toBe('multi-signal-v2');
+      expect(typeof result.passed).toBe('boolean');
+      expect(typeof result.overallScore).toBe('number');
+      expect(typeof result.threshold).toBe('number');
+      expect(['low', 'medium', 'high']).toContain(result.confidence);
+
+      // Verify signal sub-objects exist as documented
+      expect(result.signals).toHaveProperty('sentenceVariance');
+      expect(result.signals).toHaveProperty('vocabularyDiversity');
+      expect(result.signals).toHaveProperty('burstiness');
+      expect(result.signals).toHaveProperty('repetition');
+      expect(result.signals).toHaveProperty('transitions');
+      expect(result.signals).toHaveProperty('perplexityProxy');
+      expect(result.signals).toHaveProperty('gptzero');
+    });
+
+    it('actual signal results contain the fields shown in README example', async () => {
+      const text = 'The quick brown fox jumps over the lazy dog. This sentence is different in length and structure. Short one. Here is another sentence that varies quite a bit from the others. Variety is key. Some sentences are long and winding while others are terse. Writing naturally involves switching things up.';
+      const result = await detectAI(text);
+
+      const sv = result.signals.sentenceVariance as Record<string, unknown>;
+      expect(sv).toHaveProperty('score');
+      expect(sv).toHaveProperty('stdDev');
+
+      const vd = result.signals.vocabularyDiversity as Record<string, unknown>;
+      expect(vd).toHaveProperty('score');
+      expect(vd).toHaveProperty('typeTokenRatio');
+      expect(vd).toHaveProperty('hapaxRatio');
+
+      const bu = result.signals.burstiness as Record<string, unknown>;
+      expect(bu).toHaveProperty('score');
+      expect(bu).toHaveProperty('variance');
+
+      const rep = result.signals.repetition as Record<string, unknown>;
+      expect(rep).toHaveProperty('score');
+      expect(rep).toHaveProperty('repeatedPhrases');
+      expect(rep).toHaveProperty('repetitionRate');
+
+      const tr = result.signals.transitions as Record<string, unknown>;
+      expect(tr).toHaveProperty('score');
+      expect(tr).toHaveProperty('transitionCount');
+      expect(tr).toHaveProperty('transitionRate');
+
+      const pp = result.signals.perplexityProxy as Record<string, unknown>;
+      expect(pp).toHaveProperty('score');
+      expect(pp).toHaveProperty('avgBigramRarity');
     });
   });
 });
