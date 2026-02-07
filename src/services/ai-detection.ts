@@ -17,10 +17,15 @@ import { aggregateSignals, SignalResult } from '../utils/ai-signals/aggregator.j
 export interface AIDetectionResult {
   passed: boolean;
   overallScore: number;
+  threshold: number;
   confidence: 'low' | 'medium' | 'high';
   method: string;
   signals: Record<string, unknown>;
 }
+
+const AI_DETECTION_THRESHOLD = Math.max(0, Math.min(100,
+  Number(process.env.AI_DETECTION_THRESHOLD) || 50
+));
 
 export async function detectAI(content: string): Promise<AIDetectionResult> {
   const sentences = sentenceSplit(content);
@@ -92,8 +97,9 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
   const aggregated = aggregateSignals(signals);
 
   return {
-    passed: aggregated.overallScore < 50,
+    passed: aggregated.overallScore < AI_DETECTION_THRESHOLD,
     overallScore: aggregated.overallScore,
+    threshold: AI_DETECTION_THRESHOLD,
     confidence: aggregated.confidence,
     method: 'multi-signal-v2',
     signals: signalDetails,

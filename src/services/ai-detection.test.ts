@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { detectAI } from './ai-detection.js';
 
 // Mock GPTZero to avoid external API calls
@@ -15,11 +15,13 @@ describe('detectAI', () => {
     const result = await detectAI('This is a simple test sentence.');
     expect(result).toHaveProperty('passed');
     expect(result).toHaveProperty('overallScore');
+    expect(result).toHaveProperty('threshold');
     expect(result).toHaveProperty('confidence');
     expect(result).toHaveProperty('method');
     expect(result).toHaveProperty('signals');
     expect(typeof result.passed).toBe('boolean');
     expect(typeof result.overallScore).toBe('number');
+    expect(typeof result.threshold).toBe('number');
     expect(['low', 'medium', 'high']).toContain(result.confidence);
     expect(result.method).toBe('multi-signal-v2');
   });
@@ -114,5 +116,61 @@ describe('detectAI', () => {
     const gptzeroSignal = result.signals.gptzero as { available: boolean };
     expect(gptzeroSignal.available).toBe(false);
     expect(result.method).toBe('multi-signal-v2');
+  });
+
+  it('includes threshold defaulting to 50 in the response', async () => {
+    const result = await detectAI('This is a test sentence.');
+    expect(result.threshold).toBe(50);
+  });
+
+  it('passed reflects threshold comparison (score < threshold)', async () => {
+    const result = await detectAI('This is a test sentence.');
+    expect(result.passed).toBe(result.overallScore < result.threshold);
+  });
+});
+
+describe('detectAI with custom AI_DETECTION_THRESHOLD', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('uses AI_DETECTION_THRESHOLD from env', async () => {
+    vi.stubEnv('AI_DETECTION_THRESHOLD', '80');
+    vi.resetModules();
+
+    vi.doMock('../utils/ai-signals/gptzero.js', () => ({
+      checkGPTZero: vi.fn().mockResolvedValue({ available: false }),
+    }));
+
+    const { detectAI: detectAICustom } = await import('./ai-detection.js');
+    const result = await detectAICustom('This is a test sentence.');
+    expect(result.threshold).toBe(80);
+  });
+
+  it('clamps threshold to 0-100 range', async () => {
+    vi.stubEnv('AI_DETECTION_THRESHOLD', '150');
+    vi.resetModules();
+
+    vi.doMock('../utils/ai-signals/gptzero.js', () => ({
+      checkGPTZero: vi.fn().mockResolvedValue({ available: false }),
+    }));
+
+    const { detectAI: detectAICustom } = await import('./ai-detection.js');
+    const result = await detectAICustom('This is a test sentence.');
+    expect(result.threshold).toBe(100);
+  });
+
+  it('defaults to 50 when env is not a number', async () => {
+    vi.stubEnv('AI_DETECTION_THRESHOLD', 'invalid');
+    vi.resetModules();
+
+    vi.doMock('../utils/ai-signals/gptzero.js', () => ({
+      checkGPTZero: vi.fn().mockResolvedValue({ available: false }),
+    }));
+
+    const { detectAI: detectAICustom } = await import('./ai-detection.js');
+    const result = await detectAICustom('This is a test sentence.');
+    expect(result.threshold).toBe(50);
   });
 });
