@@ -3,7 +3,7 @@
  * Rewrites AI-generated content to appear more human-like
  */
 
-import { checkAIDetection } from './ai-detection.js';
+import { detectAI } from './ai-detection.js';
 
 interface HumanizeResult {
   originalAiScore: number;
@@ -24,8 +24,8 @@ export async function humanizeContent(content: string, style: string = 'casual')
   const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
   
   // Get original AI score
-  const originalResult = await checkAIDetection(content);
-  const originalAiScore = originalResult.aiProbability;
+  const originalResult = await detectAI(content);
+  const originalAiScore = originalResult.overallScore;
   
   if (!ANTHROPIC_API_KEY) {
     // Without API key, return original with warning
@@ -78,14 +78,14 @@ export async function humanizeContent(content: string, style: string = 'casual')
     const humanizedContent = data.content?.[0]?.text || content;
     
     // Check the new AI score
-    const newResult = await checkAIDetection(humanizedContent);
-    const newAiScore = newResult.aiProbability;
+    const newResult = await detectAI(humanizedContent);
+    const newAiScore = newResult.overallScore;
     
     return {
       originalAiScore,
       humanizedContent,
       newAiScore,
-      passed: newAiScore < 60
+      passed: newAiScore < 50
     };
     
   } catch (error) {

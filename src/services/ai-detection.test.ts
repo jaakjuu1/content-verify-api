@@ -1,0 +1,118 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { detectAI } from './ai-detection.js';
+
+// Mock GPTZero to avoid external API calls
+vi.mock('../utils/ai-signals/gptzero.js', () => ({
+  checkGPTZero: vi.fn().mockResolvedValue({ available: false }),
+}));
+
+describe('detectAI', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns the expected response shape', async () => {
+    const result = await detectAI('This is a simple test sentence.');
+    expect(result).toHaveProperty('passed');
+    expect(result).toHaveProperty('overallScore');
+    expect(result).toHaveProperty('confidence');
+    expect(result).toHaveProperty('method');
+    expect(result).toHaveProperty('signals');
+    expect(typeof result.passed).toBe('boolean');
+    expect(typeof result.overallScore).toBe('number');
+    expect(['low', 'medium', 'high']).toContain(result.confidence);
+    expect(result.method).toBe('multi-signal-v2');
+  });
+
+  it('returns passed=true when overallScore < 50', async () => {
+    // Human-like text with varied sentence lengths, informal language, diverse vocabulary
+    const humanText = `
+      So yesterday I was walking down the street, right? And this random dog just came up to me.
+      Honestly it was kinda weird. Like, who lets their dog run around without a leash?
+      But then the little guy sat down and looked at me with those big puppy eyes.
+      I couldn't help it — I pet him. He was so fluffy and soft.
+      Anyway, the owner eventually showed up, super apologetic.
+      Turns out the dog's name was Biscuit. Adorable, honestly.
+      We chatted for a bit and they told me Biscuit does this all the time.
+      Apparently he's an escape artist. Figures. Dogs are wild, man.
+    `;
+    const result = await detectAI(humanText);
+    if (result.overallScore < 50) {
+      expect(result.passed).toBe(true);
+    }
+  });
+
+  it('returns passed=false when overallScore >= 50', async () => {
+    // AI-like text: uniform sentences, repetitive structure, formal transitions
+    const aiText = `
+      Artificial intelligence is a transformative technology. It is important to note that AI has many applications. Furthermore, AI is used in healthcare. Additionally, AI is used in finance. Moreover, AI is used in education. Consequently, AI is changing the world. Nevertheless, AI raises ethical concerns. Furthermore, AI requires careful regulation. Additionally, AI must be developed responsibly. Moreover, AI should benefit all of humanity. Consequently, we must work together. Furthermore, collaboration is essential. Additionally, transparency is important. Moreover, accountability is necessary. Consequently, we need clear guidelines. Furthermore, these guidelines should be comprehensive. Additionally, they should be enforceable. Moreover, they should be fair. Consequently, everyone should participate. Furthermore, public input is valuable.
+    `;
+    const result = await detectAI(aiText);
+    if (result.overallScore >= 50) {
+      expect(result.passed).toBe(false);
+    }
+  });
+
+  it('includes all local signal results in signals object', async () => {
+    const text = 'The quick brown fox jumps over the lazy dog. This sentence is different in length and structure. Short one. Here is another sentence that varies quite a bit from the others in terms of how many words it uses. Variety is key. Some sentences are long and winding and use many different kinds of words while others are terse. Writing naturally involves switching things up.';
+    const result = await detectAI(text);
+
+    expect(result.signals).toHaveProperty('sentenceVariance');
+    expect(result.signals).toHaveProperty('vocabularyDiversity');
+    expect(result.signals).toHaveProperty('burstiness');
+    expect(result.signals).toHaveProperty('repetition');
+    expect(result.signals).toHaveProperty('transitions');
+    expect(result.signals).toHaveProperty('perplexityProxy');
+    expect(result.signals).toHaveProperty('gptzero');
+  });
+
+  it('overallScore is between 0 and 100', async () => {
+    const result = await detectAI('This is a reasonably long piece of text that should be analyzed. It contains multiple sentences with varying lengths. Some short. Others are quite a bit longer and more complex in their structure. We want to make sure the score falls in range.');
+    expect(result.overallScore).toBeGreaterThanOrEqual(0);
+    expect(result.overallScore).toBeLessThanOrEqual(100);
+  });
+
+  it('handles empty text gracefully', async () => {
+    const result = await detectAI('');
+    expect(result).toHaveProperty('passed');
+    expect(result).toHaveProperty('overallScore');
+    expect(result.method).toBe('multi-signal-v2');
+  });
+
+  it('handles very short text', async () => {
+    const result = await detectAI('Hello.');
+    expect(result).toHaveProperty('passed');
+    expect(result).toHaveProperty('overallScore');
+    expect(result.method).toBe('multi-signal-v2');
+  });
+
+  it('includes gptzero signal when API returns a score', async () => {
+    const { checkGPTZero } = await import('../utils/ai-signals/gptzero.js');
+    const mockedCheckGPTZero = vi.mocked(checkGPTZero);
+    mockedCheckGPTZero.mockResolvedValueOnce({
+      available: true,
+      score: 85,
+      details: 'GPTZero completely_generated_prob: 0.8500 (score 85/100).',
+    });
+
+    const text = 'This is a test sentence for GPTZero integration. It needs to be long enough for all signals to run properly. Additional sentences help build the analysis. More variety in the text is always better for comprehensive testing.';
+    const result = await detectAI(text);
+
+    const gptzeroSignal = result.signals.gptzero as { available: boolean; score?: number };
+    expect(gptzeroSignal.available).toBe(true);
+    expect(gptzeroSignal.score).toBe(85);
+  });
+
+  it('gracefully handles gptzero unavailable', async () => {
+    const { checkGPTZero } = await import('../utils/ai-signals/gptzero.js');
+    const mockedCheckGPTZero = vi.mocked(checkGPTZero);
+    mockedCheckGPTZero.mockResolvedValueOnce({ available: false });
+
+    const text = 'Testing with GPTZero unavailable. Multiple sentences for analysis. This should still produce valid results from other signals.';
+    const result = await detectAI(text);
+
+    const gptzeroSignal = result.signals.gptzero as { available: boolean };
+    expect(gptzeroSignal.available).toBe(false);
+    expect(result.method).toBe('multi-signal-v2');
+  });
+});

@@ -3,7 +3,7 @@ import { paymentRequired } from './middleware/x402.js';
 
 // Services
 import { checkPlagiarism } from './services/plagiarism.js';
-import { checkAIDetection } from './services/ai-detection.js';
+import { detectAI } from './services/ai-detection.js';
 import { checkFacts } from './services/fact-check.js';
 import { humanizeContent } from './services/humanizer.js';
 
@@ -66,7 +66,7 @@ app.post('/verify/ai-detection',
         return res.status(400).json({ error: 'Content is required' });
       }
       
-      const result = await checkAIDetection(content);
+      const result = await detectAI(content);
       res.json(result);
     } catch (error) {
       console.error('AI detection error:', error);
@@ -107,7 +107,7 @@ app.post('/verify/full',
       // Run all checks in parallel — don't let one failure kill the whole request
       const [plagiarismResult, aiDetectionResult, factsResult] = await Promise.allSettled([
         checkPlagiarism(content),
-        checkAIDetection(content),
+        detectAI(content),
         checkFacts(content)
       ]);
 
