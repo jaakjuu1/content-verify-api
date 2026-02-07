@@ -27,12 +27,19 @@ const AI_DETECTION_THRESHOLD = Math.max(0, Math.min(100,
   Number(process.env.AI_DETECTION_THRESHOLD) || 50
 ));
 
+// Critical signals — if any fails, we fall back to heuristic-v1
+const CRITICAL_SIGNALS = [
+  'sentenceVariance', 'vocabularyDiversity', 'burstiness',
+  'repetition', 'transitions', 'perplexityProxy',
+] as const;
+
 export async function detectAI(content: string): Promise<AIDetectionResult> {
   const sentences = sentenceSplit(content);
   const words = tokenize(content);
 
   const signals: SignalResult[] = [];
   const signalDetails: Record<string, unknown> = {};
+  const failedSignals: string[] = [];
 
   // Run local signals, each wrapped in try-catch so one failure doesn't kill the rest
   try {
@@ -41,6 +48,7 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     signalDetails.sentenceVariance = result;
   } catch (err) {
     signalDetails.sentenceVariance = { error: String(err) };
+    failedSignals.push('sentenceVariance');
   }
 
   try {
@@ -49,6 +57,7 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     signalDetails.vocabularyDiversity = result;
   } catch (err) {
     signalDetails.vocabularyDiversity = { error: String(err) };
+    failedSignals.push('vocabularyDiversity');
   }
 
   try {
@@ -57,6 +66,7 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     signalDetails.burstiness = result;
   } catch (err) {
     signalDetails.burstiness = { error: String(err) };
+    failedSignals.push('burstiness');
   }
 
   try {
@@ -65,6 +75,7 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     signalDetails.repetition = result;
   } catch (err) {
     signalDetails.repetition = { error: String(err) };
+    failedSignals.push('repetition');
   }
 
   try {
@@ -73,6 +84,7 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     signalDetails.transitions = result;
   } catch (err) {
     signalDetails.transitions = { error: String(err) };
+    failedSignals.push('transitions');
   }
 
   try {
@@ -81,9 +93,18 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     signalDetails.perplexityProxy = result;
   } catch (err) {
     signalDetails.perplexityProxy = { error: String(err) };
+    failedSignals.push('perplexityProxy');
   }
 
-  // GPTZero is async and optional
+  // If any critical signal failed, fall back to heuristic-v1
+  if (failedSignals.length > 0) {
+    console.warn(
+      `AI detection: critical signal(s) failed [${failedSignals.join(', ')}], falling back to heuristic-v1`
+    );
+    return heuristicV1Fallback(content, signalDetails);
+  }
+
+  // GPTZero is async and optional (not critical)
   try {
     const result = await checkGPTZero(content);
     signalDetails.gptzero = result;
@@ -102,6 +123,49 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     threshold: AI_DETECTION_THRESHOLD,
     confidence: aggregated.confidence,
     method: 'multi-signal-v2',
+    signals: signalDetails,
+  };
+}
+
+/**
+ * Heuristic v1 fallback: simple average of sentence variance and vocabulary diversity.
+ * Used when any critical signal in the multi-signal pipeline fails.
+ */
+function heuristicV1Fallback(
+  content: string,
+  existingSignals: Record<string, unknown>,
+): AIDetectionResult {
+  const sentences = sentenceSplit(content);
+  const words = tokenize(content);
+  const scores: number[] = [];
+  const signalDetails: Record<string, unknown> = { ...existingSignals };
+
+  try {
+    const result = detectSentenceVariance(sentences);
+    scores.push(result.score);
+    signalDetails.sentenceVariance = result;
+  } catch {
+    // Already failed above — keep existing error in signalDetails
+  }
+
+  try {
+    const result = detectVocabularyDiversity(words);
+    scores.push(result.score);
+    signalDetails.vocabularyDiversity = result;
+  } catch {
+    // Already failed above — keep existing error in signalDetails
+  }
+
+  const overallScore = scores.length > 0
+    ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
+    : 0;
+
+  return {
+    passed: overallScore < AI_DETECTION_THRESHOLD,
+    overallScore,
+    threshold: AI_DETECTION_THRESHOLD,
+    confidence: 'low',
+    method: 'heuristic-v1',
     signals: signalDetails,
   };
 }
