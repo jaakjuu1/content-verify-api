@@ -21,17 +21,12 @@ export interface AIDetectionResult {
   confidence: 'low' | 'medium' | 'high';
   method: string;
   signals: Record<string, unknown>;
+  failedSignals?: string[];
 }
 
 const AI_DETECTION_THRESHOLD = Math.max(0, Math.min(100,
   Number(process.env.AI_DETECTION_THRESHOLD) || 50
 ));
-
-// Critical signals — if any fails, we fall back to heuristic-v1
-const CRITICAL_SIGNALS = [
-  'sentenceVariance', 'vocabularyDiversity', 'burstiness',
-  'repetition', 'transitions', 'perplexityProxy',
-] as const;
 
 export async function detectAI(content: string): Promise<AIDetectionResult> {
   const sentences = sentenceSplit(content);
@@ -96,15 +91,13 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     failedSignals.push('perplexityProxy');
   }
 
-  // If any critical signal failed, fall back to heuristic-v1
   if (failedSignals.length > 0) {
     console.warn(
-      `AI detection: critical signal(s) failed [${failedSignals.join(', ')}], falling back to heuristic-v1`
+      `AI detection: signal(s) failed [${failedSignals.join(', ')}], excluded from aggregation`
     );
-    return heuristicV1Fallback(content, signalDetails);
   }
 
-  // GPTZero is async and optional (not critical)
+  // GPTZero is async and optional
   try {
     const result = await checkGPTZero(content);
     signalDetails.gptzero = result;
@@ -124,48 +117,7 @@ export async function detectAI(content: string): Promise<AIDetectionResult> {
     confidence: aggregated.confidence,
     method: 'multi-signal-v2',
     signals: signalDetails,
+    ...(failedSignals.length > 0 ? { failedSignals } : {}),
   };
 }
 
-/**
- * Heuristic v1 fallback: simple average of sentence variance and vocabulary diversity.
- * Used when any critical signal in the multi-signal pipeline fails.
- */
-function heuristicV1Fallback(
-  content: string,
-  existingSignals: Record<string, unknown>,
-): AIDetectionResult {
-  const sentences = sentenceSplit(content);
-  const words = tokenize(content);
-  const scores: number[] = [];
-  const signalDetails: Record<string, unknown> = { ...existingSignals };
-
-  try {
-    const result = detectSentenceVariance(sentences);
-    scores.push(result.score);
-    signalDetails.sentenceVariance = result;
-  } catch {
-    // Already failed above — keep existing error in signalDetails
-  }
-
-  try {
-    const result = detectVocabularyDiversity(words);
-    scores.push(result.score);
-    signalDetails.vocabularyDiversity = result;
-  } catch {
-    // Already failed above — keep existing error in signalDetails
-  }
-
-  const overallScore = scores.length > 0
-    ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
-    : 0;
-
-  return {
-    passed: overallScore < AI_DETECTION_THRESHOLD,
-    overallScore,
-    threshold: AI_DETECTION_THRESHOLD,
-    confidence: 'low',
-    method: 'heuristic-v1',
-    signals: signalDetails,
-  };
-}

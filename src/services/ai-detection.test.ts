@@ -129,7 +129,7 @@ describe('detectAI', () => {
   });
 });
 
-describe('detectAI heuristic-v1 fallback', () => {
+describe('detectAI signal failure handling', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -138,37 +138,40 @@ describe('detectAI heuristic-v1 fallback', () => {
     vi.restoreAllMocks();
   });
 
-  it('falls back to heuristic-v1 when a critical signal throws', async () => {
+  it('excludes failed signal from aggregation and stays on multi-signal-v2', async () => {
     const burstiness = await import('../utils/ai-signals/burstiness.js');
     vi.spyOn(burstiness, 'detectBurstiness').mockImplementation(() => {
       throw new Error('burstiness exploded');
     });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    const text = 'This is a test sentence for fallback. It has multiple sentences. Testing the heuristic path.';
+    const text = 'This is a test sentence for signal exclusion. It has multiple sentences. Testing the graceful path.';
     const result = await detectAI(text);
 
-    expect(result.method).toBe('heuristic-v1');
-    expect(result.confidence).toBe('low');
+    expect(result.method).toBe('multi-signal-v2');
+    expect(result.failedSignals).toContain('burstiness');
     expect(result).toHaveProperty('overallScore');
     expect(result).toHaveProperty('threshold');
     expect(result.passed).toBe(result.overallScore < result.threshold);
   });
 
-  it('includes error details in signals when falling back', async () => {
+  it('includes error details in signals for failed signal', async () => {
     const repetition = await import('../utils/ai-signals/repetition.js');
     vi.spyOn(repetition, 'detectRepetition').mockImplementation(() => {
       throw new Error('repetition failed');
     });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    const text = 'Testing fallback error details. Multiple sentences needed. Here is another one.';
+    const text = 'Testing error details in signals. Multiple sentences needed. Here is another one.';
     const result = await detectAI(text);
 
-    expect(result.method).toBe('heuristic-v1');
+    expect(result.method).toBe('multi-signal-v2');
+    expect(result.failedSignals).toContain('repetition');
     const repSignal = result.signals.repetition as { error: string };
     expect(repSignal.error).toContain('repetition failed');
   });
 
-  it('logs a warning when falling back to heuristic-v1', async () => {
+  it('logs a warning when a signal fails', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const transitions = await import('../utils/ai-signals/transitions.js');
     vi.spyOn(transitions, 'detectTransitionOveruse').mockImplementation(() => {
@@ -179,25 +182,27 @@ describe('detectAI heuristic-v1 fallback', () => {
     await detectAI(text);
 
     expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('falling back to heuristic-v1')
+      expect.stringContaining('excluded from aggregation')
     );
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining('transitions')
     );
   });
 
-  it('still uses multi-signal-v2 when gptzero fails (not critical)', async () => {
+  it('still uses multi-signal-v2 when gptzero fails', async () => {
     const { checkGPTZero } = await import('../utils/ai-signals/gptzero.js');
     const mockedCheckGPTZero = vi.mocked(checkGPTZero);
     mockedCheckGPTZero.mockRejectedValueOnce(new Error('gptzero API down'));
 
-    const text = 'GPTZero failure should not trigger fallback. Multiple sentences for analysis. This remains v2.';
+    const text = 'GPTZero failure should not break detection. Multiple sentences for analysis. This remains v2.';
     const result = await detectAI(text);
 
     expect(result.method).toBe('multi-signal-v2');
+    // GPTZero failures don't appear in failedSignals (it's handled separately)
+    expect(result.failedSignals).toBeUndefined();
   });
 
-  it('returns score 0 with heuristic-v1 when all signals fail', async () => {
+  it('returns score 0 when all signals fail', async () => {
     const sv = await import('../utils/ai-signals/sentence-variance.js');
     const vd = await import('../utils/ai-signals/vocabulary-diversity.js');
     const bu = await import('../utils/ai-signals/burstiness.js');
@@ -216,13 +221,14 @@ describe('detectAI heuristic-v1 fallback', () => {
 
     const result = await detectAI('Some test text. Another sentence.');
 
-    expect(result.method).toBe('heuristic-v1');
+    expect(result.method).toBe('multi-signal-v2');
     expect(result.overallScore).toBe(0);
     expect(result.passed).toBe(true);
     expect(result.confidence).toBe('low');
+    expect(result.failedSignals).toHaveLength(6);
   });
 
-  it('computes heuristic score from sentence variance and vocabulary diversity', async () => {
+  it('aggregates only successful signals when one fails', async () => {
     const bu = await import('../utils/ai-signals/burstiness.js');
     vi.spyOn(bu, 'detectBurstiness').mockImplementation(() => { throw new Error('fail'); });
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -230,12 +236,20 @@ describe('detectAI heuristic-v1 fallback', () => {
     const text = 'The quick brown fox jumped over the lazy dog. This sentence is very different. Short. Here is another long one that varies significantly from the others in many ways.';
     const result = await detectAI(text);
 
-    expect(result.method).toBe('heuristic-v1');
+    expect(result.method).toBe('multi-signal-v2');
     expect(result.overallScore).toBeGreaterThanOrEqual(0);
     expect(result.overallScore).toBeLessThanOrEqual(100);
-    // Should have sentenceVariance and vocabularyDiversity in signals (not errors)
+    expect(result.failedSignals).toEqual(['burstiness']);
+    // Successful signals should still have their scores
     expect(result.signals.sentenceVariance).toHaveProperty('score');
     expect(result.signals.vocabularyDiversity).toHaveProperty('score');
+  });
+
+  it('does not include failedSignals when no signals fail', async () => {
+    const text = 'This is a test sentence with enough content. Multiple sentences here. And one more for coverage.';
+    const result = await detectAI(text);
+
+    expect(result.failedSignals).toBeUndefined();
   });
 });
 

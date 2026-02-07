@@ -18,7 +18,7 @@ export async function checkGPTZero(text: string): Promise<GPTZeroResult> {
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    const timeout = setTimeout(() => controller.abort(), 5000);
 
     const response = await fetch('https://api.gptzero.me/v2/predict/text', {
       method: 'POST',
