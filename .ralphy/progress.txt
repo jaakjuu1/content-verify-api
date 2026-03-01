@@ -1,0 +1,28 @@
+# Ralphy Progress Log
+
+- [✓] 2026-02-06 22:55 - Create embedding utility
+- [✓] 2026-02-06 22:56 - Create text chunker
+- [✓] 2026-02-06 22:58 - Create similarity calculator
+- [✓] 2026-02-06 23:00 - Create web content fetcher
+- [✓] 2026-02-06 23:01 - Install dependencies
+- [✓] 2026-02-06 23:04 - Refactor plagiarism service
+- [✓] 2026-02-06 23:10 - Add detailed response format
+- [✓] 2026-02-06 23:13 - Add similarity threshold config
+- [✓] 2026-02-06 23:16 - Add embedding cache
+- [✓] 2026-02-06 23:19 - Add v1 fallback
+- [✓] 2026-02-06 23:24 - Error handling
+- [✓] 2026-02-06 23:26 - Update README
+- [✓] 2026-02-07 00:45 - Create text analyzer utility
+- [✓] 2026-02-07 00:47 - Create sentence variance detector
+- [✓] 2026-02-07 00:50 - Create vocabulary diversity detector
+- [✓] 2026-02-07 00:52 - Create burstiness detector
+- [✓] 2026-02-07 00:54 - Create repetition detector
+- [✓] 2026-02-07 00:56 - Create transition word detector
+- [✓] 2026-02-07 00:59 - Create perplexity proxy detector
+- [✓] 2026-02-07 01:01 - Create GPTZero integration
+- [✓] 2026-02-07 01:03 - Create signal aggregator
+- [✓] 2026-02-07 01:07 - Refactor AI detection service
+- [✓] 2026-02-07 01:09 - Add configurable threshold
+- [✓] 2026-02-07 01:13 - Add v1 fallback
+- [✓] 2026-02-07 01:16 - Error handling
+- [✓] 2026-02-07 01:19 - Update README

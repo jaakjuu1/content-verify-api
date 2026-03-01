@@ -1,0 +1,232 @@
+{
+  "project": {
+    "name": "AI Detection v2",
+    "description": "Upgrade AI detection from basic heuristics to production-quality detection using multiple signals and optional GPTZero API",
+    "type": "feature-upgrade",
+    "stack": [
+      "typescript"
+    ],
+    "outputDir": "./src"
+  },
+  "context": {
+    "problem": "Current AI detection uses simple heuristics (sentence variance, vocabulary diversity) which are easy to fool and have high false positive rates",
+    "solution": "Multi-signal detection combining statistical analysis, perplexity estimation, burstiness patterns, and optional GPTZero API integration",
+    "target_users": "AI agents and content creators verifying their text passes AI detection",
+    "unique_value": "Combines multiple detection methods for higher accuracy, with graceful degradation when external APIs unavailable"
+  },
+  "architecture": {
+    "overview": "Analyze text using multiple signals: statistical patterns, perplexity proxy, burstiness, repetition. Optionally validate against GPTZero API. Return confidence score and detailed breakdown.",
+    "signals": [
+      "Sentence length variance (AI text is more uniform)",
+      "Vocabulary diversity (type-token ratio)",
+      "Burstiness (human writing has more variation in complexity)",
+      "Repetition patterns (AI repeats phrases more)",
+      "Perplexity proxy (unusual word combinations)",
+      "Punctuation patterns (AI uses more standard punctuation)",
+      "Transition words frequency (AI overuses them)"
+    ],
+    "flow": [
+      "1. Tokenize and analyze text structure",
+      "2. Calculate each signal score (0-100)",
+      "3. Weight and combine signals into overall score",
+      "4. If GPTZero API key available, validate against it",
+      "5. Return detailed breakdown with confidence level"
+    ]
+  },
+  "tasks": [
+    {
+      "id": "1",
+      "title": "Create text analyzer utility",
+      "description": "Create src/utils/text-analyzer.ts with functions: tokenize(text): string[] - split into words, sentenceSplit(text): string[] - split into sentences, getStats(text): {wordCount, sentenceCount, avgSentenceLength, uniqueWords}. Handle edge cases like empty text.",
+      "priority": "high",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "2",
+      "title": "Create sentence variance detector",
+      "description": "Create src/utils/ai-signals/sentence-variance.ts. Calculate standard deviation of sentence lengths. AI text typically has stdDev < 5 words. Return score 0-100 where 100 = likely AI (very uniform). Function: detectSentenceVariance(sentences: string[]): {score: number, stdDev: number, details: string}.",
+      "priority": "high",
+      "dependencies": [
+        "1"
+      ],
+      "completed": true
+    },
+    {
+      "id": "3",
+      "title": "Create vocabulary diversity detector",
+      "description": "Create src/utils/ai-signals/vocabulary-diversity.ts. Calculate type-token ratio (unique words / total words). AI text often has lower diversity in longer texts. Return score 0-100. Also calculate hapax legomena ratio (words appearing once). Function: detectVocabularyDiversity(words: string[]): {score: number, typeTokenRatio: number, hapaxRatio: number, details: string}.",
+      "priority": "high",
+      "dependencies": [
+        "1"
+      ],
+      "completed": true
+    },
+    {
+      "id": "4",
+      "title": "Create burstiness detector",
+      "description": "Create src/utils/ai-signals/burstiness.ts. Measure variation in complexity across text chunks. Split text into 5-sentence windows, measure complexity (avg word length * sentence length) per window. High variance = human. Function: detectBurstiness(sentences: string[]): {score: number, variance: number, details: string}.",
+      "priority": "high",
+      "dependencies": [
+        "1"
+      ],
+      "completed": true
+    },
+    {
+      "id": "5",
+      "title": "Create repetition detector",
+      "description": "Create src/utils/ai-signals/repetition.ts. Detect repeated n-grams (2-4 words). AI often repeats phrases like 'it is important to note', 'in conclusion'. Count repeated n-grams / total n-grams. Function: detectRepetition(text: string): {score: number, repeatedPhrases: string[], repetitionRate: number, details: string}.",
+      "priority": "high",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "6",
+      "title": "Create transition word detector",
+      "description": "Create src/utils/ai-signals/transitions.ts. Count transition words (however, therefore, furthermore, additionally, moreover, consequently, etc). AI overuses these. Compare to baseline frequency. Function: detectTransitionOveruse(text: string): {score: number, transitionCount: number, transitionRate: number, flaggedWords: string[], details: string}.",
+      "priority": "medium",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "7",
+      "title": "Create perplexity proxy detector",
+      "description": "Create src/utils/ai-signals/perplexity-proxy.ts. Without actual LLM, estimate perplexity by measuring unusual word combinations using bigram frequency. Rare bigrams = more human-like. Use a simple frequency approach. Function: detectPerplexityProxy(text: string): {score: number, avgBigramRarity: number, details: string}.",
+      "priority": "medium",
+      "dependencies": [
+        "1"
+      ],
+      "completed": true
+    },
+    {
+      "id": "8",
+      "title": "Create GPTZero integration",
+      "description": "Create src/utils/ai-signals/gptzero.ts. If GPTZERO_API_KEY env var is set, call GPTZero API (POST https://api.gptzero.me/v2/predict/text). Parse response for completely_generated_prob. Function: async checkGPTZero(text: string): Promise<{available: boolean, score?: number, details?: string}>. Return available: false if no API key.",
+      "priority": "medium",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "9",
+      "title": "Create signal aggregator",
+      "description": "Create src/utils/ai-signals/aggregator.ts. Combine all signal scores with weights: sentenceVariance: 0.2, vocabularyDiversity: 0.15, burstiness: 0.2, repetition: 0.15, transitions: 0.1, perplexityProxy: 0.1, gptzero: 0.1 (if available, else redistribute). Function: aggregateSignals(signals: SignalResult[]): {overallScore: number, confidence: 'low'|'medium'|'high', breakdown: object}.",
+      "priority": "high",
+      "dependencies": [
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ],
+      "completed": true
+    },
+    {
+      "id": "10",
+      "title": "Refactor AI detection service",
+      "description": "Rewrite src/services/ai-detection.ts to use the new signal-based system. Import all detectors and aggregator. Run all signals, aggregate results. Return new response format with passed (score < 50), overallScore, confidence, method: 'multi-signal-v2', and detailed breakdown of each signal. Keep function signature detectAI(content: string).",
+      "priority": "high",
+      "dependencies": [
+        "9"
+      ],
+      "completed": true
+    },
+    {
+      "id": "11",
+      "title": "Add configurable threshold",
+      "description": "Add AI_DETECTION_THRESHOLD env variable (default 50). Scores above threshold = likely AI. Include in response. Add to .env.example.",
+      "priority": "medium",
+      "dependencies": [
+        "10"
+      ],
+      "completed": true
+    },
+    {
+      "id": "12",
+      "title": "Add v1 fallback",
+      "description": "If any critical signal fails, fall back to simple heuristics (current v1 implementation). Add method: 'heuristic-v1' to response in fallback mode. Log warning.",
+      "priority": "medium",
+      "dependencies": [
+        "10"
+      ],
+      "completed": true
+    },
+    {
+      "id": "13",
+      "title": "Error handling",
+      "description": "Wrap each signal detector in try-catch. If a signal fails, exclude it from aggregation and note in response. Never let the whole detection fail. GPTZero timeout should be 5 seconds max.",
+      "priority": "medium",
+      "dependencies": [
+        "10"
+      ],
+      "completed": true
+    },
+    {
+      "id": "14",
+      "title": "Update README",
+      "description": "Update README.md with: new AI detection method explanation, all signals described, response format example, GPTZERO_API_KEY optional integration, accuracy notes.",
+      "priority": "low",
+      "dependencies": [
+        "10"
+      ],
+      "completed": true
+    }
+  ],
+  "environment": {
+    "required": [],
+    "optional": [
+      "GPTZERO_API_KEY",
+      "AI_DETECTION_THRESHOLD"
+    ]
+  },
+  "responseFormat": {
+    "passed": "boolean - true if score < threshold",
+    "overallScore": "number 0-100 - higher = more likely AI",
+    "confidence": "low|medium|high based on signal agreement",
+    "threshold": "number - configurable threshold",
+    "method": "multi-signal-v2 or heuristic-v1",
+    "signals": {
+      "sentenceVariance": {
+        "score": 0,
+        "stdDev": 0,
+        "details": ""
+      },
+      "vocabularyDiversity": {
+        "score": 0,
+        "typeTokenRatio": 0,
+        "details": ""
+      },
+      "burstiness": {
+        "score": 0,
+        "variance": 0,
+        "details": ""
+      },
+      "repetition": {
+        "score": 0,
+        "repeatedPhrases": [],
+        "details": ""
+      },
+      "transitions": {
+        "score": 0,
+        "transitionRate": 0,
+        "details": ""
+      },
+      "perplexityProxy": {
+        "score": 0,
+        "details": ""
+      },
+      "gptzero": {
+        "available": false,
+        "score": null,
+        "details": ""
+      }
+    }
+  },
+  "costEstimate": {
+    "withoutGPTZero": "$0 - all local computation",
+    "withGPTZero": "~$0.01 per check (GPTZero pricing)",
+    "priceCharged": "0.02 USDC",
+    "margin": "100% without GPTZero, ~50% with"
+  }
+}

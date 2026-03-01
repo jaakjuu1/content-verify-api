@@ -64,6 +64,8 @@ Check content for plagiarism using semantic similarity (v2) or word-overlap (v1 
 
 Cost per check: ~$0.003-0.005 (embeddings + search), well under the 0.01 USDC price.
 
+See [docs/plagiarism-detection-v2.md](docs/plagiarism-detection-v2.md) for full v2 documentation including method comparison, accuracy benchmarks, configuration options, and cost analysis.
+
 ```bash
 curl -X POST http://localhost:3000/verify/plagiarism \
   -H "Content-Type: application/json" \

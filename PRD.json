@@ -1,0 +1,343 @@
+{
+  "project": {
+    "name": "ContentVerify API",
+    "description": "X402-powered content verification service for AI agents. Verifies that AI-generated content passes plagiarism checks, AI detection, and fact verification.",
+    "type": "api-service",
+    "stack": ["typescript", "express", "x402-express", "viem"],
+    "outputDir": "./src"
+  },
+  "context": {
+    "problem": "AI agents produce content that gets rejected by universities, publishers, and SEO systems due to plagiarism, AI detection, and factual errors. Agents need a way to verify their output before submission.",
+    "solution": "A micropayment-based API using X402 protocol that checks content against plagiarism databases, AI detectors, and fact-checking systems. Returns pass/fail with detailed reports.",
+    "target_users": "AI agents, LLM applications, content automation systems",
+    "unique_value": "First X402-native content verification service. Pay-per-check model perfect for agents. No subscriptions, no accounts."
+  },
+  "architecture": {
+    "overview": "Express server with x402-express middleware for payment handling. Integrates with external verification APIs. Runs on Base Sepolia (testnet) initially, then Base mainnet.",
+    "components": [
+      {
+        "name": "X402 Payment Layer",
+        "description": "Handles HTTP 402 responses and payment verification via Coinbase CDP",
+        "tech": "x402-express, viem"
+      },
+      {
+        "name": "Verification Engine",
+        "description": "Orchestrates checks across multiple verification services",
+        "tech": "typescript, async/await"
+      },
+      {
+        "name": "Plagiarism Checker",
+        "description": "Integrates with Copyscape or similar API",
+        "tech": "REST API integration"
+      },
+      {
+        "name": "AI Detection Checker",
+        "description": "Integrates with GPTZero, Originality.ai, or similar",
+        "tech": "REST API integration"
+      },
+      {
+        "name": "Fact Checker",
+        "description": "Verifies factual claims against knowledge sources",
+        "tech": "Web search + LLM analysis"
+      },
+      {
+        "name": "Humanizer",
+        "description": "Rewrites content to pass AI detection while preserving meaning",
+        "tech": "LLM-based paraphrasing"
+      }
+    ],
+    "flow": [
+      "1. Agent sends POST request with content",
+      "2. Server responds with 402 + payment requirements",
+      "3. Agent signs payment and resubmits with X-Payment header",
+      "4. Server verifies payment via CDP Facilitator",
+      "5. Server runs requested verification checks",
+      "6. Server returns JSON report with pass/fail + details"
+    ]
+  },
+  "api": {
+    "base_url": "/api/v1",
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/verify/plagiarism",
+        "description": "Check content for plagiarism against web sources",
+        "price_usdc": "0.01",
+        "request": {
+          "content": "string (required) - Text content to check",
+          "options": {
+            "sensitivity": "low|medium|high (default: medium)"
+          }
+        },
+        "response": {
+          "passed": "boolean",
+          "score": "number (0-100, lower is better)",
+          "matches": [
+            {
+              "source_url": "string",
+              "matched_text": "string",
+              "similarity": "number"
+            }
+          ]
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/verify/ai-detection",
+        "description": "Check if content passes AI detection tools",
+        "price_usdc": "0.02",
+        "request": {
+          "content": "string (required) - Text content to check"
+        },
+        "response": {
+          "passed": "boolean",
+          "ai_probability": "number (0-100)",
+          "human_probability": "number (0-100)",
+          "details": {
+            "detector": "string (which detector used)",
+            "confidence": "number"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/verify/facts",
+        "description": "Verify factual claims in the content",
+        "price_usdc": "0.03",
+        "request": {
+          "content": "string (required) - Text content to check"
+        },
+        "response": {
+          "passed": "boolean",
+          "claims_found": "number",
+          "claims_verified": "number",
+          "claims_failed": "number",
+          "details": [
+            {
+              "claim": "string",
+              "verified": "boolean",
+              "source": "string|null",
+              "correction": "string|null"
+            }
+          ]
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/verify/full",
+        "description": "Run all verification checks (plagiarism + AI + facts)",
+        "price_usdc": "0.05",
+        "request": {
+          "content": "string (required) - Text content to check"
+        },
+        "response": {
+          "passed": "boolean (true only if all checks pass)",
+          "plagiarism": "object (same as /verify/plagiarism response)",
+          "ai_detection": "object (same as /verify/ai-detection response)",
+          "facts": "object (same as /verify/facts response)"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/humanize",
+        "description": "Rewrite content to pass AI detection while preserving meaning",
+        "price_usdc": "0.10",
+        "request": {
+          "content": "string (required) - Text content to humanize",
+          "options": {
+            "style": "casual|formal|academic (default: casual)",
+            "preserve_keywords": "string[] (optional)"
+          }
+        },
+        "response": {
+          "original_ai_score": "number",
+          "humanized_content": "string",
+          "new_ai_score": "number",
+          "passed": "boolean"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/health",
+        "description": "Health check endpoint (free)",
+        "price_usdc": "0",
+        "response": {
+          "status": "ok",
+          "version": "string",
+          "network": "base-sepolia|base-mainnet"
+        }
+      }
+    ]
+  },
+  "x402_config": {
+    "network": "base-sepolia",
+    "facilitator": "https://x402.org/facilitator",
+    "wallet_env_var": "WALLET_PRIVATE_KEY",
+    "payment_token": "USDC",
+    "metadata": {
+      "name": "ContentVerify API",
+      "description": "AI content verification service",
+      "homepage": "https://contentverify.ai"
+    }
+  },
+  "external_services": {
+    "plagiarism": {
+      "primary": "copyscape",
+      "fallback": "custom-web-search",
+      "env_var": "COPYSCAPE_API_KEY",
+      "notes": "Copyscape API or build custom with web search + similarity"
+    },
+    "ai_detection": {
+      "primary": "gptzero",
+      "alternatives": ["originality-ai", "sapling"],
+      "env_var": "GPTZERO_API_KEY",
+      "notes": "GPTZero has good API, or use open source models"
+    },
+    "fact_checking": {
+      "approach": "web-search-llm",
+      "search_api": "brave-search",
+      "llm": "claude-sonnet",
+      "env_vars": ["BRAVE_API_KEY", "ANTHROPIC_API_KEY"],
+      "notes": "Search for claims, use LLM to verify against sources"
+    },
+    "humanizer": {
+      "approach": "llm-paraphrase",
+      "llm": "claude-sonnet",
+      "env_var": "ANTHROPIC_API_KEY",
+      "notes": "Careful prompting to maintain meaning while changing style"
+    }
+  },
+  "tasks": [
+    {
+      "id": "1",
+      "name": "Project Setup",
+      "description": "Initialize TypeScript project with Express, install x402-express and viem dependencies",
+      "priority": "high",
+      "dependencies": []
+    },
+    {
+      "id": "2", 
+      "name": "X402 Payment Middleware",
+      "description": "Configure x402-express middleware with pricing for each endpoint. Set up wallet and CDP facilitator connection.",
+      "priority": "high",
+      "dependencies": ["1"]
+    },
+    {
+      "id": "3",
+      "name": "Health Endpoint",
+      "description": "Implement GET /health endpoint (free, no payment required)",
+      "priority": "high",
+      "dependencies": ["1"]
+    },
+    {
+      "id": "4",
+      "name": "Plagiarism Check Service",
+      "description": "Implement plagiarism detection. Start with web search + text similarity if no Copyscape key. Return matches and similarity scores.",
+      "priority": "high",
+      "dependencies": ["2"]
+    },
+    {
+      "id": "5",
+      "name": "AI Detection Service",
+      "description": "Implement AI detection check. Integrate GPTZero API or use open-source detector. Return AI probability score.",
+      "priority": "high",
+      "dependencies": ["2"]
+    },
+    {
+      "id": "6",
+      "name": "Fact Check Service",
+      "description": "Implement fact verification. Extract claims from content, search web for verification, use LLM to compare.",
+      "priority": "medium",
+      "dependencies": ["2"]
+    },
+    {
+      "id": "7",
+      "name": "Full Verification Endpoint",
+      "description": "Implement POST /verify/full that runs all checks in parallel and aggregates results.",
+      "priority": "medium",
+      "dependencies": ["4", "5", "6"]
+    },
+    {
+      "id": "8",
+      "name": "Humanizer Service",
+      "description": "Implement content humanization using LLM paraphrasing. Verify result passes AI detection before returning.",
+      "priority": "medium",
+      "dependencies": ["5"]
+    },
+    {
+      "id": "9",
+      "name": "Error Handling & Validation",
+      "description": "Add input validation, error responses, rate limiting, and logging.",
+      "priority": "medium",
+      "dependencies": ["7", "8"]
+    },
+    {
+      "id": "10",
+      "name": "Documentation",
+      "description": "Create README with API docs, setup instructions, and example requests.",
+      "priority": "low",
+      "dependencies": ["9"]
+    },
+    {
+      "id": "11",
+      "name": "Docker & Deployment",
+      "description": "Create Dockerfile and docker-compose for easy deployment. Add environment variable templates.",
+      "priority": "low",
+      "dependencies": ["9"]
+    },
+    {
+      "id": "12",
+      "name": "X402 Bazaar Registration",
+      "description": "Register service in X402 Bazaar for discoverability by AI agents.",
+      "priority": "low",
+      "dependencies": ["11"]
+    }
+  ],
+  "files_to_create": [
+    "src/index.ts - Main Express server with X402 middleware",
+    "src/config.ts - Environment and configuration",
+    "src/middleware/x402.ts - X402 payment middleware setup",
+    "src/routes/verify.ts - Verification endpoint routes",
+    "src/routes/humanize.ts - Humanizer endpoint route",
+    "src/services/plagiarism.ts - Plagiarism detection logic",
+    "src/services/ai-detection.ts - AI detection logic",
+    "src/services/fact-check.ts - Fact verification logic",
+    "src/services/humanizer.ts - Content humanization logic",
+    "src/types/index.ts - TypeScript type definitions",
+    "src/utils/errors.ts - Error handling utilities",
+    "package.json - Dependencies and scripts",
+    "tsconfig.json - TypeScript configuration",
+    ".env.example - Environment variable template",
+    "README.md - Documentation",
+    "Dockerfile - Container configuration"
+  ],
+  "environment_variables": [
+    "WALLET_PRIVATE_KEY - EVM wallet private key for receiving payments",
+    "PORT - Server port (default: 3000)",
+    "NODE_ENV - development|production",
+    "NETWORK - base-sepolia|base-mainnet",
+    "COPYSCAPE_API_KEY - Optional: Copyscape API key",
+    "GPTZERO_API_KEY - Optional: GPTZero API key", 
+    "BRAVE_API_KEY - Brave Search API key for fact checking",
+    "ANTHROPIC_API_KEY - Claude API key for fact checking and humanization"
+  ],
+  "success_criteria": [
+    "Server starts and responds to /health",
+    "402 response returned for protected endpoints without payment",
+    "Payment verification works with X402 test client",
+    "Plagiarism check returns meaningful similarity scores",
+    "AI detection returns probability scores",
+    "Fact check identifies and verifies claims",
+    "Full verification aggregates all results",
+    "Humanizer produces content that passes AI detection"
+  ],
+  "future_enhancements": [
+    "Add caching for repeated content checks",
+    "Implement webhook callbacks for async processing",
+    "Add batch processing endpoint",
+    "Create SDK for easy client integration",
+    "Add analytics dashboard",
+    "Support multiple languages",
+    "MCP tool integration for Claude Desktop"
+  ]
+}

@@ -1,0 +1,164 @@
+{
+  "project": {
+    "name": "Plagiarism Detection v2",
+    "description": "Upgrade plagiarism detection from Jaccard similarity to semantic similarity using OpenAI embeddings",
+    "type": "feature-upgrade",
+    "stack": [
+      "typescript",
+      "openai",
+      "cheerio"
+    ],
+    "outputDir": "./src"
+  },
+  "context": {
+    "problem": "Current plagiarism detection uses basic Jaccard word-overlap which misses paraphrased content and LLM rewrites",
+    "solution": "Semantic similarity using OpenAI text-embedding-3-small with cosine similarity comparison",
+    "target_users": "AI agents verifying content originality",
+    "unique_value": "Catches LLM-paraphrased plagiarism that word-matching misses"
+  },
+  "architecture": {
+    "overview": "Chunk input text, generate embeddings, search web for similar content, embed sources, compare with cosine similarity",
+    "flow": [
+      "1. Split input text into ~500 char chunks at sentence boundaries",
+      "2. Extract key phrases from each chunk",
+      "3. Search Brave for each key phrase",
+      "4. Fetch and extract text from top 3 results per phrase",
+      "5. Generate embeddings for input chunks and source texts",
+      "6. Calculate cosine similarity between input and sources",
+      "7. Flag matches above threshold (0.75)",
+      "8. Return detailed report with sources and similarity scores"
+    ]
+  },
+  "tasks": [
+    {
+      "id": "1",
+      "title": "Create embedding utility",
+      "description": "Create src/utils/embeddings.ts with function generateEmbedding(text: string): Promise<number[]> using OpenAI text-embedding-3-small model. Handle errors gracefully. Add retry logic with exponential backoff (3 retries, 1s/2s/4s delays).",
+      "priority": "high",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "2",
+      "title": "Create text chunker",
+      "description": "Create src/utils/chunker.ts with function chunkText(text: string, maxChars: number = 500): string[] that splits text into overlapping chunks at sentence boundaries. Use regex to detect sentence endings. Overlap ~50 chars to catch cross-boundary matches.",
+      "priority": "high",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "3",
+      "title": "Create similarity calculator",
+      "description": "Create src/utils/similarity.ts with function cosineSimilarity(a: number[], b: number[]): number that calculates cosine similarity between two embedding vectors. Return value 0-1. Handle edge cases (zero vectors).",
+      "priority": "high",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "4",
+      "title": "Create web content fetcher",
+      "description": "Create src/utils/fetcher.ts with function fetchAndExtract(url: string): Promise<string> that fetches a URL and extracts main text content. Use cheerio to parse HTML. Remove scripts, styles, nav, footer. Extract from article, main, or body. Handle timeouts (5s max). Return empty string on failure.",
+      "priority": "high",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "5",
+      "title": "Install dependencies",
+      "description": "Add required npm packages: openai, cheerio. Run npm install.",
+      "priority": "high",
+      "dependencies": [],
+      "completed": true
+    },
+    {
+      "id": "6",
+      "title": "Refactor plagiarism service",
+      "description": "Rewrite src/services/plagiarism.ts to use the new utilities. Import generateEmbedding, chunkText, cosineSimilarity, fetchAndExtract. Flow: chunk input → extract 3-5 key phrases per chunk → search Brave → fetch top 3 results per phrase → embed all content → compare with cosine similarity → aggregate results. Keep original function signature checkPlagiarism(content: string).",
+      "priority": "high",
+      "dependencies": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "completed": true
+    },
+    {
+      "id": "7",
+      "title": "Add detailed response format",
+      "description": "Update plagiarism service response to include: passed (boolean), overallScore (0-100 plagiarism percentage), method ('semantic-v2'), chunks array with text preview, highestSimilarity, and matches array. Each match has sourceUrl, sourceText (100 char preview), similarity score, matchType.",
+      "priority": "medium",
+      "dependencies": [
+        "6"
+      ],
+      "completed": true
+    },
+    {
+      "id": "8",
+      "title": "Add similarity threshold config",
+      "description": "Add PLAGIARISM_THRESHOLD env variable (default 0.75). Scores above threshold are flagged as matches. Include threshold in response. Add to .env.example.",
+      "priority": "medium",
+      "dependencies": [
+        "6"
+      ],
+      "completed": true
+    },
+    {
+      "id": "9",
+      "title": "Add embedding cache",
+      "description": "Create src/utils/cache.ts with simple in-memory Map cache for embeddings. Key = URL or content hash, value = {embedding, timestamp}. TTL = 1 hour. Function getCachedEmbedding(key) and setCachedEmbedding(key, embedding). Use in plagiarism service to avoid re-embedding same sources.",
+      "priority": "medium",
+      "dependencies": [
+        "6"
+      ],
+      "completed": true
+    },
+    {
+      "id": "10",
+      "title": "Add v1 fallback",
+      "description": "If OPENAI_API_KEY is not set, fall back to the original Jaccard-based method. Add method: 'jaccard-v1' to response in fallback mode. Log warning about missing API key.",
+      "priority": "medium",
+      "dependencies": [
+        "6"
+      ],
+      "completed": true
+    },
+    {
+      "id": "11",
+      "title": "Error handling",
+      "description": "Add try-catch blocks around all external calls (OpenAI, Brave, fetch). On OpenAI failure, fall back to v1. On Brave failure, return partial results. On fetch timeout, skip that source. Never let the whole request fail if partial results are available.",
+      "priority": "medium",
+      "dependencies": [
+        "6"
+      ],
+      "completed": true
+    },
+    {
+      "id": "12",
+      "title": "Update README",
+      "description": "Update README.md with: new plagiarism detection method explanation, response format example, OPENAI_API_KEY requirement, accuracy improvements vs v1, cost estimate (~$0.003-0.005 per check).",
+      "priority": "low",
+      "dependencies": [
+        "7"
+      ],
+      "completed": true
+    }
+  ],
+  "environment": {
+    "required": [
+      "OPENAI_API_KEY",
+      "BRAVE_API_KEY"
+    ],
+    "optional": [
+      "PLAGIARISM_THRESHOLD"
+    ]
+  },
+  "costEstimate": {
+    "embeddingsPerCheck": "$0.00002 per 1K tokens, ~5-10K tokens per check = $0.0001-0.0002",
+    "braveSearchPerCheck": "$0.001 per query, ~3-5 queries = $0.003-0.005",
+    "totalPerCheck": "$0.003-0.005",
+    "priceCharged": "0.01 USDC",
+    "margin": "50-70%"
+  }
+}

@@ -1,0 +1,11 @@
+ContentVerify API running on port 4402
+Network: base-sepolia
+Wallet: 0x9998f81d37d273286b43852648916091075e9fae
+
+Endpoints:
+  GET  /health           - Free health check
+  POST /verify/plagiarism   - 0.01 USDC
+  POST /verify/ai-detection - 0.02 USDC
+  POST /verify/facts        - 0.03 USDC
+  POST /verify/full         - 0.05 USDC
+  POST /humanize            - 0.10 USDC

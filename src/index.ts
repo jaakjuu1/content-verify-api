@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction } from 'express';
 import { paymentRequired } from './middleware/x402.js';
+import { landingHTML } from './landing.js';
 
 // Services
 import { checkPlagiarism } from './services/plagiarism.js';
@@ -24,6 +25,12 @@ const PRICES = {
 };
 
 // Health check (free)
+// Landing page
+app.get("/", (req: Request, res: Response) => {
+  res.setHeader("Content-Type", "text/html");
+  res.send(landingHTML);
+});
+
 app.get('/health', (req: Request, res: Response) => {
   res.json({
     status: 'ok',
