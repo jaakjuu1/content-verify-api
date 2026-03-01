@@ -1,0 +1,535 @@
+openapi: 3.1.0
+info:
+  title: ContentVerify API
+  description: |
+    X402-powered content verification service for AI agents.
+    Pay-per-use with USDC on Base network via the X402 micropayment protocol.
+
+    ## Payment Flow
+    1. Send request without payment → receive `402 Payment Required` with pricing
+    2. Sign USDC payment with your wallet
+    3. Resend request with `X-Payment` header containing the signed payment
+    4. Receive verification results
+
+    See [x402.org](https://x402.org) for protocol details.
+  version: 1.0.0
+  contact:
+    name: ContentVerify
+    url: https://verify.jaakkola.xyz
+  license:
+    name: MIT
+
+servers:
+  - url: https://verify.jaakkola.xyz
+    description: Production (Base Sepolia testnet)
+  - url: http://localhost:4402
+    description: Local development
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      description: Free endpoint returning server status, version, and network info.
+      operationId: getHealth
+      tags: [Free]
+      responses:
+        '200':
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                version: 1.0.0
+                network: base-sepolia
+                wallet: "0x9998f81d37d273286b43852648916091075e9fae"
+                timestamp: "2025-01-01T00:00:00.000Z"
+
+  /verify/plagiarism:
+    post:
+      summary: Plagiarism detection
+      description: |
+        Check content against web sources using semantic similarity (v2) or Jaccard word-overlap (v1 fallback).
+        Content is chunked into ~500 char segments and compared against sources found via Brave Search.
+      operationId: checkPlagiarism
+      tags: [Verification]
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContentRequest'
+      responses:
+        '200':
+          description: Plagiarism check result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlagiarismResponse'
+              example:
+                passed: true
+                overallScore: 15
+                threshold: 75
+                method: semantic-v2
+                chunks:
+                  - text: "First 100 chars of chunk..."
+                    highestSimilarity: 42
+                    matches:
+                      - sourceUrl: "https://example.com"
+                        sourceText: "Matching text..."
+                        similarity: 42
+                        matchType: semantic
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /verify/ai-detection:
+    post:
+      summary: AI content detection
+      description: |
+        Detect AI-generated content using multi-signal analysis (v2).
+        Combines 6 local statistical signals + optional GPTZero API signal.
+        Each signal scores 0-100 (0=human, 100=AI). Weighted average determines result.
+      operationId: detectAI
+      tags: [Verification]
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContentRequest'
+      responses:
+        '200':
+          description: AI detection result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIDetectionResponse'
+              example:
+                passed: true
+                overallScore: 35
+                threshold: 50
+                confidence: high
+                method: multi-signal-v2
+                signals:
+                  sentenceVariance:
+                    score: 30
+                  vocabularyDiversity:
+                    score: 25
+                  burstiness:
+                    score: 40
+                  repetition:
+                    score: 20
+                  transitions:
+                    score: 15
+                  perplexityProxy:
+                    score: 45
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /verify/facts:
+    post:
+      summary: Fact checking
+      description: |
+        Extract and verify factual claims from content.
+        Uses Brave Search to find sources and Claude to verify claims against them.
+      operationId: checkFacts
+      tags: [Verification]
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContentRequest'
+      responses:
+        '200':
+          description: Fact check result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FactCheckResponse'
+              example:
+                passed: true
+                claimsFound: 3
+                claimsVerified: 3
+                claimsFailed: 0
+                details:
+                  - claim: "The Eiffel Tower was built in 1889"
+                    verified: true
+                    source: "https://en.wikipedia.org/wiki/Eiffel_Tower"
+                    correction: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /verify/full:
+    post:
+      summary: Full verification
+      description: |
+        Run all verification checks (plagiarism, AI detection, fact check) in parallel.
+        Individual check failures don't block other checks.
+      operationId: verifyFull
+      tags: [Verification]
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContentRequest'
+      responses:
+        '200':
+          description: Full verification result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FullVerificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /humanize:
+    post:
+      summary: Content humanization
+      description: |
+        Rewrite AI-generated content to pass AI detection.
+        Returns original and new AI scores along with the humanized text.
+      operationId: humanizeContent
+      tags: [Humanization]
+      parameters:
+        - $ref: '#/components/parameters/XPayment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HumanizeRequest'
+      responses:
+        '200':
+          description: Humanized content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HumanizeResponse'
+              example:
+                originalAiScore: 78
+                humanizedContent: "Rewritten text here..."
+                newAiScore: 32
+                passed: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /admin/stats:
+    get:
+      summary: Usage statistics
+      description: |
+        Returns usage analytics. Protected with ADMIN_API_KEY.
+        Pass the key as `?key=YOUR_KEY` query parameter.
+      operationId: getStats
+      tags: [Admin]
+      parameters:
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Admin API key (ADMIN_API_KEY env var)
+      responses:
+        '200':
+          description: Usage statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: Unauthorized
+
+components:
+  parameters:
+    XPayment:
+      name: X-Payment
+      in: header
+      required: true
+      description: Signed X402 payment. Omit to receive 402 with payment requirements.
+      schema:
+        type: string
+
+  schemas:
+    ContentRequest:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          description: Text content to verify (max 50,000 characters)
+          maxLength: 50000
+
+    HumanizeRequest:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          description: Text content to humanize
+        style:
+          type: string
+          enum: [casual, formal, academic]
+          default: casual
+          description: Writing style for the humanized output
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        version:
+          type: string
+        network:
+          type: string
+        wallet:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+    PlagiarismResponse:
+      type: object
+      properties:
+        passed:
+          type: boolean
+        overallScore:
+          type: number
+          description: "0-100 plagiarism score (higher = more plagiarized)"
+        threshold:
+          type: number
+        method:
+          type: string
+          enum: [semantic-v2, jaccard-v1]
+        chunks:
+          type: array
+          items:
+            type: object
+            properties:
+              text:
+                type: string
+              highestSimilarity:
+                type: number
+              matches:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    sourceUrl:
+                      type: string
+                    sourceText:
+                      type: string
+                    similarity:
+                      type: number
+                    matchType:
+                      type: string
+
+    AIDetectionResponse:
+      type: object
+      properties:
+        passed:
+          type: boolean
+        overallScore:
+          type: number
+          description: "0-100 score (0=human, 100=AI)"
+        threshold:
+          type: number
+        confidence:
+          type: string
+          enum: [low, medium, high]
+        method:
+          type: string
+        signals:
+          type: object
+          additionalProperties: true
+        failedSignals:
+          type: array
+          items:
+            type: string
+
+    FactCheckResponse:
+      type: object
+      properties:
+        passed:
+          type: boolean
+        claimsFound:
+          type: number
+        claimsVerified:
+          type: number
+        claimsFailed:
+          type: number
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              claim:
+                type: string
+              verified:
+                type: boolean
+              source:
+                type: string
+                nullable: true
+              correction:
+                type: string
+                nullable: true
+
+    FullVerificationResponse:
+      type: object
+      properties:
+        passed:
+          type: boolean
+        plagiarism:
+          $ref: '#/components/schemas/PlagiarismResponse'
+        aiDetection:
+          $ref: '#/components/schemas/AIDetectionResponse'
+        facts:
+          $ref: '#/components/schemas/FactCheckResponse'
+
+    HumanizeResponse:
+      type: object
+      properties:
+        originalAiScore:
+          type: number
+        humanizedContent:
+          type: string
+        newAiScore:
+          type: number
+        passed:
+          type: boolean
+
+    PaymentRequiredResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Payment Required
+        x402Version:
+          type: string
+          example: "1"
+        accepts:
+          type: array
+          items:
+            type: object
+            properties:
+              scheme:
+                type: string
+                example: exact
+              network:
+                type: string
+                example: base-sepolia
+              maxAmountRequired:
+                type: string
+                description: Price in USDC smallest units (6 decimals)
+              resource:
+                type: string
+              description:
+                type: string
+              payTo:
+                type: string
+                description: Wallet address to pay
+              maxTimeoutSeconds:
+                type: number
+              asset:
+                type: string
+                example: USDC
+
+    StatsResponse:
+      type: object
+      properties:
+        totalRequests:
+          type: number
+        totalRevenue:
+          type: string
+          description: Total revenue in USDC
+        endpoints:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              requests:
+                type: number
+              successes:
+                type: number
+              failures:
+                type: number
+              avgResponseTime:
+                type: number
+        periods:
+          type: object
+          properties:
+            last24h:
+              type: object
+            last7d:
+              type: object
+            last30d:
+              type: object
+
+  responses:
+    BadRequest:
+      description: Invalid request body
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+          example:
+            error: Content is required
+
+    PaymentRequired:
+      description: Payment required (X402)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PaymentRequiredResponse'
+
+    ServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+          example:
+            error: Internal server error
